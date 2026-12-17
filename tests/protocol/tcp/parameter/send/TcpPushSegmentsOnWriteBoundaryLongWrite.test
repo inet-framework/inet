@@ -8,11 +8,36 @@ The classes: off (false, the default), and two facets of on (true; LinuxTcp): wr
 on the segment that ends a write; long-write, PSH also inside a write longer than half the
 largest window. The code: TcpConnection::sendSegment() and the marks of a SEND
 (enqueueSendCommandData()). This test separates the facet from "off", with which only
-the last segment of the write has PSH.
+the last segment of the write has PSH, and from the PSH of a GSO burst.
 
-Host under test: host1, which writes 100000 bytes after its handshake; the largest window of
-host2 is 65535 bytes. Observation: level 1, the first data segment with PSH is far from the
-end of the write.
+Host under test: host1, which writes 17 segments, 24616 bytes, after its handshake. host2
+offers a window of 4344 bytes, three segments of 1448 bytes (the MSS of 1460 less the timestamp
+option), and ACKs each segment (delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows), so each
+ACK lets host1 send one segment. The first flight, at the write, is segments 1 to 3.
+
+The rule of Linux: the largest window is 4344 bytes, more than 536, so the size goal of an skb
+is half of it, 2172 bytes, in whole MSS, 1448 bytes (tcp.h:840-848; tcp.c:968-979): each skb is
+one segment. After the SYN, pushed_seq is the first byte of the data (tcp_output.c:4381-4382).
+forced_push() holds when the write passes pushed_seq + 2172 (tcp.c:692-695); the write then
+marks the full skb with PSH and moves pushed_seq to its end (tcp.c:687-690, 1388-1393). So every
+second skb gets PSH: the skbs that end at a multiple of 2896 bytes of the write. The last skb of
+the write gets PSH too (tcp.c:750-751). Segments 1, 2 and 3 go at the write, each alone at the
+tail of the queue, so segment 2 keeps its mark and segment 3, the end of the first flight, has
+none. The other skbs wait for the window; Linux 7.1.3 grows
+the head skb by the next one before it sends (tcp_grow_skb(), tcp_output.c:2923-2947,
+3017-3019), which ORs the PSH of the next skb in, and the window of one segment splits it again,
+where tso_fragment() keeps PSH only on the second part (tcp_output.c:2425-2428). So a mark moves
+on with the rest of the queue, and segments 4 to 16 go without PSH; a Linux without
+tcp_grow_skb() sends them with their marks. A merged skb is split before it goes, so
+tcp_transmit_skb() adds no PSH of a GSO burst (tcp_output.c:1584-1585).
+
+Observation: level 1. The SYN-ACK of host2 offers 4344 bytes, and no segment of host2 offers
+more, so the largest window is 4344. Segment 2, which ends at 2896 bytes of the write, and
+segment 17, which ends the write, have PSH; no segment that ends at an odd multiple of 1448
+bytes (segments 1, 3, ..., 15) has PSH; segments 4, 6, ..., 16 may have it or not. Without
+forced_push() only segment 17 has PSH; PSH on every segment, a mark at the full window
+(segments 3, 6, 9, ...), or the PSH of a burst on segment 3, the end of the first flight, fails
+too. The last step requires that all bytes are acknowledged.
 
 %# parameter: Tcp.pushSegmentsOnWriteBoundary
 %# class: long-write
@@ -22,12 +47,41 @@ end of the write.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 #include "TcpTestApp.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+static const long WRITE_BYTES = 17 * 1448;
+
+// The bytes of the segment beyond its TCP header (a segment of the TCP starts with its header).
+static long dataLength(const Packet *packet)
+{
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+}
+
+static bool carriesData(const MatchContext& context)
+{
+    return context.event.packet != nullptr && dataLength(context.event.packet) > 0;
+}
+
+// True for a data segment of host1 whose PSH differs from that of Linux: PSH on the segment
+// that ends at 2896 bytes of the write, which goes at the write (forced_push(), tcp.c:687-695,
+// 1388-1393), and on the segment that ends the write (tcp.c:750-751); no PSH on a segment that
+// ends at an odd multiple of 1448 bytes; either on the other segments that end at a multiple of
+// 2896 bytes, whose marks tcp_grow_skb() of Linux 7.1.3 moves on (tcp_output.c:2923-2947, 2425-2428).
+static bool hasAnotherPshThanLinux(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    long end = evalPacketField(packet, "tcp.sequenceNo").intValue() + dataLength(packet) - (context.get("isn").intValue() + 1);
+    bool required = end == 2896 || end == WRITE_BYTES;
+    bool allowed = required || end % 2896 == 0;
+    bool psh = evalPacketField(packet, "tcp.pshBit").boolValue();
+    return (required && !psh) || (!allowed && psh);
+}
 
 Define_ProtocolTestProgram()
 {
@@ -40,15 +94,25 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.1))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .assertPacket("tcp.window == 4344")
+             .describe("the SYN-ACK of host2, with a window of 4344 bytes")
+             .within(0.1))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterPacket("tcp.srcPort == 1000 && tcp.window > 4344")
+                             .describe("a larger window of host2")))
         .once(on("host1.app[0]").signal("socketEstablished").within(0.1))
         .act(action().after(0.001).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
-            app.sendData(app.socket(), 100000);
+            app.sendData(app.socket(), WRITE_BYTES);
         }))
-        .once(on("host1.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == false && tcp.pshBit == true && pk.dataLength > tcp.headerLength")
-             .first()
-                  .assertPacket("tcp.sequenceNo < {isn} + 1 + 100000 - 2 * 1448")
-             .describe("the first data segment with PSH, inside the write")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(carriesData)
+                             .filterEvent(hasAnotherPshThanLinux)
+                             .describe("a data segment of host1 whose PSH differs from that of Linux")))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 17 * 1448")
+             .describe("the ACK of the last byte of the write")
              .within(1.0));
 }
 
@@ -60,6 +124,8 @@ EV << "TcpPushSegmentsOnWriteBoundaryLongWrite compiled\n";
 [General]
 *.host1.tcp.pushSegmentsOnWriteBoundary = true    # the parameter under test
 *.host1.app[0].typename = "TcpTestApp"
+*.host2.tcp.advertisedWindow = 4344
+*.host2.tcp.delayedAckFrameCount = 1
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
