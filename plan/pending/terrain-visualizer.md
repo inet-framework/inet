@@ -2,7 +2,7 @@
 
 Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-terrain`, branch `topic/terrain-radio-propagation`, after commit `83d11c2381` ("plan: change: record the resolution of the grid lines of profiles across grids"). It builds on the terrain ground of [terrain-radio-propagation.md](terrain-radio-propagation.md), including its revision 8 (the coverage of a ground and the NaN results of its queries, C11 and C12 there).
 
-Plan revision: 1, 2026-12-17.
+Plan revision: 2, 2026-12-17. Revision 2 records the implementation of T1 to T3 in section 9. Revision 1, 2026-12-17: the proposal.
 
 Approval: on 2026-12-17 the maintainer asked for a new plan for the terrain visualizer, separate from the plan of the propagation models, and for its implementation together with the plan, with the visualization added to the existing terrain example. The design follows the discussion of 2026-12-16, where the maintainer chose a canvas visualizer (not OSG), and decided the coverage query and the NaN results of the ground that this visualizer relies on. The decisions marked "proposed" in section 4.1 are not confirmed yet. The link profile plot and the other parts that section 3 excludes are not covered.
 
@@ -120,3 +120,34 @@ The screenshots cannot show that the colors are right at every pixel; the unit t
 - The proposed decisions V2 to V9 are not confirmed.
 - Sampling cost at initialization in a GUI run: about 0.3 s for the default size. A user who sets a large `imageSize` pays for it at every start.
 - A tilted view and the map projection give an approximate image (V7). The contour lines stay correct.
+
+## 9. Implementation record (revision 2)
+
+T1 to T3 are on the branch `topic/terrain-radio-propagation`, after C11 and C12 of the propagation plan, with the subjects of section 6. Nothing is pushed.
+
+### 9.1 Differences from revision 1
+
+- `IntegratedMultiCanvasVisualizer` also gets the visualizer, as a vector `terrainVisualizer[numTerrainVisualizers]` with the default size 0, in the way it holds the geographic visualizers. Revision 1 named only `IntegratedCanvasVisualizer`.
+- The shading factor of V5 is 0.3 + 0.7 × the illumination relative to level ground, so that level ground keeps its color, a slope that faces away from the light darkens it down to 0.3 times, and a slope that faces the light brightens it by up to 1.29 times (clipped at white), for a slope that faces the light squarely.
+- Contour lines are 0.8 pixels wide at 60 % opacity, index lines 1.6 pixels at 90 %, independent of the zoom. An index line gets its label in its middle point if it has at least 8 points, so that short loops stay unlabeled.
+- The legend is a bar of 64 colors right of the image, 60 % of its height, with labels at the top, the middle and the bottom. It is drawn only with the image.
+- `contourInterval` that is not positive is an error. An area where the ground has no data at all is an error, because nothing could be drawn and the range of the colors would be undefined.
+
+### 9.2 What was executed and what it gave
+
+A replay built each of T1 to T3 in debug mode: after each, the 22 unit tests (the 19 of the propagation series and the three `TerrainMap_*`) and the 12 module tests of the series pass. At the tip, the six configurations of the example exit normally, and their received powers are identical, line by line, to the ones before C11, so adding the visualizer to the example changes nothing in Cmdenv. The 95 fingerprint entries under `examples/mobility`, `showcases/wireless/pathloss`, `tutorials/wireless` and `showcases/visualizer` pass unchanged; the last directory holds the networks of `IntegratedCanvasVisualizer`, whose new submodule is not created. `check-architecture.sh` passes for the three new directories of the visualizer, and `whatsnew.py check` passes.
+
+The screenshots of section 7 were taken with Qtenv under Xvfb, with the view scaled to 0.07 (top view) and 0.05 (isometric) through the `viewScale` parameter of the scene visualizer, given on the command line. In the top view, the host on Janos-hegy stands on the white summit, the two others in green valleys; the scale runs from 141 m to 533 m; the contour lines are 50 m apart, with labels on the 250 m and 500 m lines; the dashed outline runs along the edge of the image. In the isometric view, the image is a flat parallelogram, and the contour lines rise with the hill, offset from the colors of the image as V7 describes.
+
+### 9.3 What was not verified
+
+- The release build, and a build with OSG.
+- A combination with the map projection of `GeoMapCanvasVisualizer` (V7 calls the image an approximation there).
+- A change of the view angle during a running simulation (V8): the screenshots set the view at the start.
+- The cost of the sampling with a large SRTM tile; the example grid has 145 × 109 samples.
+
+### 9.4 For the maintainer
+
+- The proposed decisions V2 to V9, and the details of section 9.1.
+- In a tilted view, the image and the contour lines do not coincide (V7). If this is confusing, an alternative is to draw only the contour lines in a tilted view.
+- The example draws the map at one canvas unit per meter, so Qtenv shows a corner of it until the user zooms out; the example could set a `viewScale` instead.
