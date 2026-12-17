@@ -1034,6 +1034,22 @@ The second session (from 2026-12-09) works on another machine, with other places
     so its state vector moves by item 16): the runs of the landing lack the feature TcpLwip, so
     the selection gave an ERROR for each lwIP run, and the re-record missed the test. The landing
     series was built again with TcpLwip enabled, and its statistics commits record the test.
+  - Group 5 done on 2026-12-17. After the failure of the first push, the user approved the
+    force-push of both branches ("Yes"); the statistics branch `topic/tcp-test-repairs`
+    (`d93928e393`, `83e76b1e1a`) was pushed first, then the INET branch; it landed through #1731 on
+    2026-12-17 (12:28 UTC, merge queue), after the push gates (`runs/s9-land5-gates`: both builds;
+    the three project-wide scans as on master; check-source-seals, check-catalog and
+    check-pull-request with the pins found; the 306 packetdrill wrappers in the image of the CI,
+    303 PASS and the 3 expected failures; the fingerprint selection, 860 PASS and 0 FAIL; the lwIP
+    runs apart, with TcpLwip enabled) and a green CI; the workflow of the baselines put the two
+    statistics commits on its master (`be06ac8475`, `f880f31200`) with the mark `570411e40b`.
+    No test of master had to change. On master the commits are `7f22af7e57` (the record of group 4),
+    `46b2295941` (12), `cc486fa643` (15), `a03edeaf49` (16), `d4e955327c` (20), `18649876e1`
+    (28), `ab358b029b` (32), `5df2accf1b` (33), `f063ff9921` (40) and the plan commit
+    `7a6df21914`; `git range-diff` shows each equal to the approved commit. Group 5 used about
+    1.5 M tokens. Lesson: a landing worktree enables TcpLwip before the selection and the
+    re-record, because an ERROR of an lwIP run hides a moved result. Next: group 6 waits for the
+    choice of the user.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1074,6 +1090,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         (rfc9768.txt:1553-1555; `tcp_accecn_1`, `_8`, `tcp_accecn_option_1`, `_2`); small.
     12. F-s3a-2: no PSH on a record that TCP_CORK held (Tcp.ned:529; Linux tcp.c:750-751;
         `tcp_eor_1`); small.
+        **Repaired** in group 5 of S9: the segment that ends a held record carries PSH. Landed
+        through #1731 as `46b2295941`.
     13. F-s3c-1: no receiver SWS avoidance in the window paths that count truesize (MUST-39,
         rfc9293.txt:2274-2276; Linux tcp_output.c:3394-3395; `tcp_socket_rcvbuf_1`,
         `tcp_rcvbuf_truesize_1`, `tcp_rcvbuf_autotune_2`); small.
@@ -1081,8 +1099,13 @@ The second session (from 2026-12-09) works on another machine, with other places
         ip-sysctl.rst:1213-1216; new `tcp_rcvbuf_shrink_4`); small.
     15. F-s3c-3: snd_max falls at each zero-window probe (TcpConnectionState.msg:144;
         `tcp_snd_max_2`); large, or a `.msg` comment that defines the fall.
+        **Repaired** in group 5 of S9 by the comment (R18.1): the fall of the probe octet to SND.UNA
+        is defined, and `tcp_snd_max_2` accepts it. Landed through #1731 as `cc486fa643`.
     16. F-s3c-4: a CLOSE with queued data enters FIN-WAIT-1 only when the FIN leaves
         (rfc9293.txt:3149-3153; new `Rfc9293CloseWithQueuedData`); large.
+        **Repaired** in group 5 of S9: a CLOSE in ESTABLISHED enters FIN-WAIT-1 at once (R18.2); the
+        commit pins 16 statistical tests, with `bulktransfer -c lwip__inet`, which the CI found.
+        Landed through #1731 as `a03edeaf49`.
     17. F-s3b-1: DCTCP.Alpha starts at 0 (rfc8257.txt:345-347; new `Rfc8257AlphaStartsAtOne`);
         small; the DCTCP fingerprints move.
     18. F-s3b-2: Limited Transmit data counts in FlightSize at the start of a recovery
@@ -1113,6 +1136,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         `f17730cc61`.
     20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
         tcp.c:3833; `tcp_maxseg_1`); small.
+        **Repaired** in group 5 of S9: the option changes the MSS only before the SYN of the peer
+        (R18.7). Landed through #1731 as `d4e955327c`.
     21. F-s3d-2: the sndbuf-limited time starts at the block and misses a transmission after it
         (Linux tcp_output.c:2176-2200; new `tcp_sndbuf_limited_2`, `_3`); small.
     22. F-s3d-3: STATUS gives backoff and probes 4294967295 and reordering 0 on a fresh socket,
@@ -1151,6 +1176,9 @@ The second session (from 2026-12-09) works on another machine, with other places
         on the second part (tcp_output.c:2425-2428), so in the scenario of the test Linux can set
         PSH on fewer segments than every second. Since S8, `tcp_push_write_2` pins only the PSH
         marks that Linux sets in every case, so it no longer moves with this repair.
+        **Repaired** in group 5 of S9: the size goal from snd_effmss; the test requires PSH on
+        segments 2 and 17, which both forms of Linux set (R18.3). Landed through #1731 as
+        `18649876e1`.
     29. F-s5r1-1 (found in S5): with recover set at each fast retransmit (RFC 6582 step 2,
         rfc6582.txt:243-250), TcpWestwood starts a second fast retransmit at the third duplicate ACK
         below recover, because it sets recover only at a timeout
@@ -1175,10 +1203,17 @@ The second session (from 2026-12-09) works on another machine, with other places
         existed for the retransmission timeout period" (SHLD-29, rfc9293.txt:2189-2190; Linux
         include/net/tcp.h:1637-1640, 1653-1658); startPersistTimer() always waits one RTO
         (TcpAlgorithmBase.cc:776-792); `tcp_persist_4` (probe at 10.001, model 11.001); small.
+        **Repaired** in group 5 of S9: the first probe one RTO after the start of the zero window;
+        LinuxTcp keeps the timer of Linux by `firstProbeFromDataWait` (R18.4). Landed through #1731
+        as `ab358b029b`.
     33. F-S6-2 (found in S6): TS.Recent is not taken from the segment that a lost ACK made the
         sender send again (RFC 7323 section 4.3 rule (2), rfc7323.txt:923-927; Linux
         tcp_input.c:4816, 4092, 4316-4317); the model updates TS.Recent only after the window test
         (TcpConnectionRcvSegment.cc:193-197); `tcp_ts_recent_1` (echo 4000, model 1000); small.
+        **Repaired** in group 5 of S9: TS.Recent before the acceptability test, as appendix D; under
+        `tsRecentAfterAckCheck` (LinuxTcp) only from a copy that ends at RCV.NXT (R18.5); the commit
+        records 36 fingerprint runs and pins 10 statistical tests. Landed through #1731 as
+        `5df2accf1b`.
     34. F-S6-3 (found in S6): a SYN that carries all the queued data has no PSH, where MUST-61 asks
         for it (rfc9293.txt:2486-2490; Tcp.ned:523; Linux sets only the SYN flags,
         tcp_output.c:4229, 4365, so the RFC decides by D2-B); sendSyn() sets no PSH, only
@@ -1225,6 +1260,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         once (TcpConnectionEventProc.cc:293; TcpConnectionUtil.cc:1882); `tcp_notsent_lowat_5` (new:
         mark 6000 with 5000 B unsent, no TCP_I_SEND_MSG until the unsent bytes fall below 3000);
         small (three comparisons).
+        **Repaired** in group 5 of S9: the wake when twice the unsent bytes are below the mark, also
+        at the setsockopt (R18.6). Landed through #1731 as `f063ff9921`.
     41. F-s6c-5 (found in S6): STATUS lost is the Linux lost_out, which Linux also marks without
         SACK at a timeout (tcp.c:4290; tcp_input.c:2524-2551; TcpCommand.msg:389; rule D4); the
         model reports 4294967295 without SACK (TcpConnectionEventProc.cc:634-642), though it tracks
