@@ -228,8 +228,8 @@ import inet.transportlayer.contract.ITcp;
 //
 //  - RFC 2883 - An Extension to the Selective Acknowledgement (SACK) Option for
 //    TCP (D-SACK)
-//    Reported on duplicate arrivals (`dsackEnabled`), and read by the undo of a
-//    spurious retransmission below.
+//    Reported on duplicate arrivals (`dsackEnabled`), and read by the undo below.
+//    Linux, by parameter: a D-SACK of a repeated SYN (`dsackForRepeatedSyn`).
 //
 //    Options recognized on the wire: EOL, NOP, MSS, Window Scale, SACK-Permitted,
 //    SACK, Timestamps, the AccECN options (kinds 172 and 174), and the Fast Open
@@ -610,6 +610,7 @@ simple Tcp extends SimpleModule like ITcp
         // Linux behaviors (no RFC)
         bool abortRstWithAck = default(false); // true: the RST of an abort carries the ACK bit and RCV.NXT, as Linux (tcp_send_active_reset()); false: <SEQ=SND.NXT><CTL=RST> of RFC 9293; true departs from that reset of the ABORT call (RFC 9293 section 3.10.5), although section 3.1 says that an established connection always sends the acknowledgment number
         bool tsRecentAfterAckCheck = default(false); // false: TS.Recent takes the TSval of each acceptable segment before its ACK is processed (RFC 7323 section 5.3, R3); true: not from a segment whose ACK fails the check, an ACK of data that was not sent or, with rfc5961AckCheck, an ACK below SND.UNA - MAX.SND.WND, as Linux, which updates TS.Recent only after the ACK passes its check (tcp_replace_ts_recent() in tcp_ack()); true departs from R3, which RFC 7323 section 5.3 says MUST be performed on all incoming segments, before the ACK test
+        bool dsackForRepeatedSyn = default(false); // with dsackEnabled, the immediate ACK of a SYN-ACK that completes a simultaneous open reports the SYN that it repeats by a D-SACK block, as Linux (tcp_data_queue()); true departs from RFC 2883 section 4, whose D-SACK block reports only "a duplicate contiguous sequence of data", and a SYN is no data; false: that ACK has no D-SACK block
 
         @display("i=block/wheelbarrow");
         @signal[tcpConnectionAdded];

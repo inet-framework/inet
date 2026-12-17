@@ -97,4 +97,6 @@ simple LinuxTcp extends Tcp
         dropSynData = default(true);
         // a SYN that arrives again in SYN_RCVD of a passive open: tcp_check_req() re-sends the SYN-ACK
         resendSynAckForRepeatedSyn = default(true);
+        // the ACK of a SYN-ACK that completes a simultaneous open: tcp_data_queue() reports the SYN by a D-SACK block
+        dsackForRepeatedSyn = default(true);
 }
