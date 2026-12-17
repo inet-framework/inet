@@ -2,9 +2,9 @@
 
 Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-terrain`, branch `topic/terrain-radio-propagation`, after commit `83d11c2381` ("plan: change: record the resolution of the grid lines of profiles across grids"). It builds on the terrain ground of [terrain-radio-propagation.md](terrain-radio-propagation.md), including its revision 8 (the coverage of a ground and the NaN results of its queries, C11 and C12 there).
 
-Plan revision: 2, 2026-12-17. Revision 2 records the implementation of T1 to T3 in section 9. Revision 1, 2026-12-17: the proposal.
+Plan revision: 3, 2026-12-17. Revision 3 records the maintainer's decisions on V2 to V9, on the details of section 9.1, on the view of the example and on the shape of the commits, and their implementation (section 10). Revision 2, 2026-12-17: the implementation of T1 to T3 (section 9). Revision 1, 2026-12-17: the proposal.
 
-Approval: on 2026-12-17 the maintainer asked for a new plan for the terrain visualizer, separate from the plan of the propagation models, and for its implementation together with the plan, with the visualization added to the existing terrain example. The design follows the discussion of 2026-12-16, where the maintainer chose a canvas visualizer (not OSG), and decided the coverage query and the NaN results of the ground that this visualizer relies on. The decisions marked "proposed" in section 4.1 are not confirmed yet. The link profile plot and the other parts that section 3 excludes are not covered.
+Approval: on 2026-12-17 the maintainer asked for a new plan for the terrain visualizer, separate from the plan of the propagation models, and for its implementation together with the plan, with the visualization added to the existing terrain example. The design follows the discussion of 2026-12-16, where the maintainer chose a canvas visualizer (not OSG), and decided the coverage query and the NaN results of the ground that this visualizer relies on. On 2026-12-17, in a walkthrough of the open decisions, the maintainer decided V2 to V9, changing V2, V3 and V7 from the proposal of revision 1, approved the details of section 9.1, chose the view of the example (section 10.1), decided that the changes are folded into T1 to T3, and asked for the implementation (revision 3). The link profile plot and the other parts that section 3 excludes are not covered.
 
 ## 1. Problem and intended behavior
 
@@ -55,23 +55,24 @@ flowchart LR
 | | Decision | Status | Reason |
 | --- | --- | --- | --- |
 | V1 | The visualizer uses only `IGround`: the coverage to find the area, and the projection to sample it. It does not cast the ground to `ElevationMapGround`. | settled | The maintainer extended the contract for this purpose (D17, D18 of the propagation plan). A cast would tie the visualizer to one implementation. |
-| V2 | The area drawn is the bounding box of the finite regions of the coverage. For a ground without bounds, it is the box of the physical environment (`spaceMin`, `spaceMax`) if that is finite; otherwise the visualizer reports an error. | proposed | The data decides the area, so the visualizer needs no area parameters, and none of the image lies outside the data when a single file is loaded. Several files with a gap between them leave transparent pixels in the gap, because the projection is NaN there. |
-| V3 | The area is sampled once, at initialization, on a grid of at most `imageSize` samples along its longer side (default 512). A sample whose projection is NaN is transparent. | proposed | The ground is static. 512 × 512 samples are about 0.3 s of projections of `ElevationMapGround`, paid only with a GUI. The sampling is independent of the resolution of the data, so it works with every ground. A grid finer than the data shows the bilinear surface of the ground. |
-| V4 | The elevation that the colors and the contour lines show is the altitude from the coordinate system module, if one exists, and otherwise the scene z of the ground. | proposed | Under the anchored coordinate system, scene z contains the curvature of the Earth (section 2). Contour lines of scene z would be circles around the origin of the scene on a large map. With `FlatGround` and no coordinate system, the scene z is the elevation. |
-| V5 | Colors are hypsometric tints, from green through tan and brown to white, between the lowest and the highest sample, or between the configured `minElevation` and `maxElevation`. Shading is the brightness of a surface lit from the north-west at 45°, computed from the slope between neighboring samples. | proposed | These are the conventions of topographic maps. The light comes from the direction of the scene's negative x and negative y, which is the top left of the canvas in the default view. |
-| V6 | Contour lines come from the same samples, by marching squares, and are joined into polylines. The automatic interval is 1, 2 or 5 times a power of ten, chosen so that there are about 10 lines. Every fifth line is thicker and labeled. Each point is placed at its scene position, with the scene z of the ground, and projected with the canvas projection. | proposed | The lines are then correct in every view angle, not only in the top view. |
-| V7 | The image is one `cPixmapFigure`. An affine transform places it, computed from the canvas points of three corners of the area at the scene z of the lowest sample. | proposed | In the top view, which the example uses, the transform is exact. In a tilted view, the image lies in one plane under the terrain, and only the contour lines show the relief. With the map projection of `GeoMapCanvasVisualizer`, the transform is an approximation. A mesh of polygons would be exact in every view, but it would have hundreds of thousands of figures. |
-| V8 | The figures are rebuilt when the canvas projection changes. | proposed | The view angle is `@mutable`. The visualizer compares the canvas points of four reference points with the ones of the last drawing, in `refreshDisplay()`. |
-| V9 | `IntegratedCanvasVisualizer` gets the submodule `terrainVisualizer: <default("")> like ITerrainVisualizer if typename != ""`. | proposed | No existing network changes, and the figures of a terrain visualizer would be a single color over `FlatGround`. The user selects `TerrainCanvasVisualizer` where a ground with terrain exists. |
+| V2 | The area drawn is the bounding box of the finite regions of the coverage, or, for a ground without bounds, the box of the physical environment (`spaceMin`, `spaceMax`) if that is finite; otherwise the visualizer reports an error. The parameters `areaMinX`, `areaMinY`, `areaMaxX` and `areaMaxY` (NaN by default) replace one side of this area each. The outline of the coverage is cut to the area drawn. | settled | The data decides the area by default, and none of the image lies outside the data when a single file is loaded. The maintainer added the parameters, so that a part of a large map can be drawn in detail; without the cut, the outline would extend beyond the image, and with the edges of the area added it would show a false edge of the data. Several files with a gap between them leave transparent pixels in the gap, because the projection is NaN there. |
+| V3 | The area is sampled once, at initialization, `imageResolution` apart (a distance; NaN by default), or, by default, with `imageSize` samples (512) along its longer side. More than `maxImageSize` samples (2048) along a side is an error that gives the number of samples and the parameters that reduce it. A sample whose projection is NaN is transparent. | settled | The ground is static. 512 × 512 samples are about 0.3 s of projections of `ElevationMapGround`, paid only with a GUI. A resolution in meters suits a user who knows the data; the limit catches a resolution that would delay every start for minutes. The maintainer chose an error over a warning, because a warning goes unnoticed in a GUI. A grid finer than the data shows the bilinear surface of the ground. |
+| V4 | The elevation that the colors and the contour lines show is the altitude from the coordinate system module, if one exists, and otherwise the scene z of the ground. | settled | Under the anchored coordinate system, scene z contains the curvature of the Earth (section 2). Contour lines of scene z would be circles around the origin of the scene on a large map. With `FlatGround` and no coordinate system, the scene z is the elevation. |
+| V5 | Colors are hypsometric tints, from green through tan and brown to white, between the lowest and the highest sample, or between the configured `minElevation` and `maxElevation`. Shading is the brightness of a surface lit from the north-west at 45°, computed from the slope between neighboring samples. | settled | These are the conventions of topographic maps. The light comes from the direction of the scene's negative x and negative y, which is the top left of the canvas in the default view. |
+| V6 | Contour lines come from the same samples, by marching squares, and are joined into polylines. The automatic interval is 1, 2 or 5 times a power of ten, chosen so that there are about 10 lines. Every fifth line is thicker and labeled. Each point is projected with the canvas projection, in the plane of the image (V7). | settled | A projection of scene points keeps the lines in register with the image in every view angle. The maintainer kept one label for each index line, in its middle: more labels would add noise. |
+| V7 | The image is one `cPixmapFigure`, placed by an affine transform at the scene z of the lowest sample. The contour lines and the outline of the coverage are drawn in the same plane, so the three are one flat map, which tilts as a whole in a tilted view. | settled | The maintainer rejected the proposal of revision 1, which drew the contour lines at the height of the ground: in a tilted view they drifted away from the colors of the flat image, which misleads, and a user cannot turn the view with the mouse to see why. A pixmap can only be flat; a relief in 3D is the task of an OSG or VSG visualizer. The network nodes keep their heights, so in a tilted view a node on a hill appears above the map, shifted from its place; lines from the nodes down to the map would show it (F2). With the map projection of `GeoMapCanvasVisualizer`, the transform is an approximation. |
+| V8 | The figures are rebuilt when the canvas projection changes. | settled | The view angle is `@mutable`. The visualizer compares the canvas points of four reference points with the ones of the last drawing, in `refreshDisplay()`. One transform for a group of all figures would be cheaper, but a transform also scales and skews the width of lines, so the contour lines would vanish at a small scale. |
+| V9 | `IntegratedCanvasVisualizer` gets the submodule `terrainVisualizer: <default("")> like ITerrainVisualizer if typename != ""`. | settled | No existing network changes, and the figures of a terrain visualizer would be a single color over `FlatGround`. The user selects `TerrainCanvasVisualizer` where a ground with terrain exists. |
 
 ### 4.2 The functions (T1)
 
 `src/inet/visualizer/util/TerrainMap.{h,cc}` holds plain functions, so that unit tests can call them with a test ground:
 
-- `sampleTerrainRaster(ground, coordinateSystem, areaMin, areaMax, maxSize)` returns a `TerrainRaster`: the size of the grid, the scene position of its first sample, the steps, the elevation of each sample (V4) and its scene z. A missing sample is NaN in both.
+- `createTerrainRaster(areaMin, areaMax, step)` returns a `TerrainRaster` without samples: the size of the grid, the corner of the area and the steps, so that the caller can check the number of samples first (V3). `sampleTerrainRaster(raster, ground, coordinateSystem)` then fills in the elevation of each sample (V4) and its scene z. A missing sample is NaN in both.
 - `computeContourLines(raster, level)` returns the polylines of one level, as scene points (V6). A cell with a NaN corner contributes no line.
 - `computeContourInterval(minElevation, maxElevation)` returns the automatic interval of V6.
 - `computeTerrainColor(elevation, minElevation, maxElevation)` returns the tint of V5, and `computeHillshade(raster, column, row)` the brightness factor of a sample.
+- `clipOutline(polygon, areaMin, areaMax)` returns the parts of the outline of a polygon in a rectangle, as polylines, without the edges of the rectangle (V2).
 
 ### 4.3 The modules (T2)
 
@@ -79,7 +80,7 @@ flowchart LR
 - `TerrainVisualizerBase` (`inet.visualizer.base`) reads the parameters, finds the physical environment and the optional coordinate system, finds the area (V2), and samples the raster (V3) at `INITSTAGE_LAST`, when the ground has loaded its files.
 - `TerrainCanvasVisualizer` (`inet.visualizer.canvas.environment`) builds a group figure below the submodules layer, with a configurable `zIndex` (default −8, above the street map of `GeoMapCanvasVisualizer` at −16 and below the physical objects at 0). The group contains the image, the contour lines and labels, the outline and the legend. Each part has its own `display...` parameter.
 
-Parameters: `physicalEnvironmentModule`, `coordinateSystemModule`, `displayTerrain`, `displayHillshading`, `displayContourLines`, `displayCoverage`, `displayLegend`, `imageSize`, `minElevation`, `maxElevation`, `opacity`, `contourInterval`, `contourLineColor`, `zIndex`.
+Parameters: `physicalEnvironmentModule`, `coordinateSystemModule`, `displayTerrain`, `displayHillshading`, `displayContourLines`, `displayCoverage`, `displayLegend`, `areaMinX`, `areaMinY`, `areaMaxX`, `areaMaxY`, `imageResolution`, `imageSize`, `maxImageSize`, `minElevation`, `maxElevation`, `opacity`, `contourInterval`, `contourLineColor`, `zIndex`.
 
 ### 4.4 Reuse considered
 
@@ -99,7 +100,7 @@ The group label is `terrain-visualizer`.
 | T2: `TerrainCanvasVisualizer: add: canvas visualization of the terrain` | T1 |
 | T3: `examples: change: show the terrain in the terrain example` | T2 |
 
-T1 tests: `tests/unit/TerrainMap_Raster_1.test` (a test ground with a known surface and a hole; the raster's size, steps, elevations, and NaN in the hole), `TerrainMap_Contours_1.test` (a pyramid; the closed line of a level, and no line through the NaN cell), `TerrainMap_Colors_1.test` (the tints at the ends and the middle of the ramp, the automatic interval for a few ranges, the shading of a flat and of a sloped surface).
+T1 tests: `tests/unit/TerrainMap_Raster_1.test` (a test ground with a known surface and a hole; the raster's size, steps, elevations, and NaN in the hole), `TerrainMap_Contours_1.test` (a pyramid; the closed line of a level, and no line through the NaN cell), `TerrainMap_Colors_1.test` (the tints at the ends and the middle of the ramp, the automatic interval for a few ranges, the shading of a flat and of a sloped surface), `TerrainMap_Outline_1.test` (squares inside, across and outside a rectangle; the parts of their outlines, with no edge of the rectangle added).
 
 T2 has no automated test of its figures: without a GUI, `initialize()` returns before it reads any parameter, like every canvas visualizer, so the module test runner cannot reach the drawing code. It is checked by the screenshot of section 7.
 
@@ -117,9 +118,9 @@ The screenshots cannot show that the colors are right at every pixel; the unit t
 
 ## 8. Risks and unresolved decisions
 
-- The proposed decisions V2 to V9 are not confirmed.
+- V2 to V9 were decided on 2026-12-17 (revision 3).
 - Sampling cost at initialization in a GUI run: about 0.3 s for the default size. A user who sets a large `imageSize` pays for it at every start.
-- A tilted view and the map projection give an approximate image (V7). The contour lines stay correct.
+- In a tilted view the map is flat, and the nodes stand above it (V7). With the map projection, the image is an approximation.
 
 ## 9. Implementation record (revision 2)
 
@@ -151,3 +152,28 @@ The screenshots of section 7 were taken with Qtenv under Xvfb, with the view sca
 - The proposed decisions V2 to V9, and the details of section 9.1.
 - In a tilted view, the image and the contour lines do not coincide (V7). If this is confusing, an alternative is to draw only the contour lines in a tilted view.
 - The example draws the map at one canvas unit per meter, so Qtenv shows a corner of it until the user zooms out; the example could set a `viewScale` instead.
+
+Decided in revision 3: all three items (section 10).
+
+## 10. Decisions and implementation record (revision 3)
+
+### 10.1 What the maintainer decided
+
+On 2026-12-17 the maintainer went through the open decisions one by one. V4, V5, V6, V8 and V9 were confirmed as proposed; V6 without more labels on the index lines. V2, V3 and V7 changed, as section 4.1 now states: four optional parameters of the area, with the outline cut to it; a resolution in meters and an error above `maxImageSize`; and one plane for the image, the contour lines and the outline. The details of section 9.1 were approved: the legend as it is, and an error for a contour interval that is not positive and for an area without data.
+
+The example now opens with the whole map in view: `viewScale = "0.07 0.07"` for the scene visualizer, and a background of 633 × 701 units, the size of the map at that scale (the coverage is 9046 m × 10013 m), so the image covers the background exactly. The network-level modules keep their column at the left edge, 100 units apart, over the map, and the legend lies right of the background. A first version shifted the map right of the module column with `viewTranslation = "120 0"`, on a background of 870 × 730 units that also held the legend; the maintainer accepted it from a screenshot, and after running it in Qtenv preferred the map to cover the whole background.
+
+The changes are folded into T1, T2 and T3 rather than added as new commits, because nobody has reviewed the three commits yet; C11 and C12 of the propagation plan stay separate commits.
+
+### 10.2 What was executed and what it gave
+
+- The debug build, and 23 unit tests: the 19 of the propagation series and the four `TerrainMap_*`, including the new `TerrainMap_Outline_1`. All pass.
+- Screenshots of the example in Qtenv under Xvfb, with a copy of the Qtenv settings in which the saved zoom of this network is removed: the top view shows the whole map at zoom 1, covering the background, with the module column, the hosts on their places, the contour lines, the outline, and the legend right of the background; the isometric view shows the map tilted as one, with the contour lines on the colors, and the host on the hill above the map; a drawn area from x = -1000 m to 4000 m and y = 3000 m to 8000 m at 10 m shows the transparent strip without data, the edge of the coverage as one dashed line at x = 0, and no line along the other edges of the area; a resolution of 1 m stops the initialization with "The image of the terrain would have 9046 x 10013 samples at the imageResolution of 1 m, more than maxImageSize = 2048 along a side: increase imageResolution, draw a smaller area (areaMinX, areaMinY, areaMaxX, areaMaxY), or raise maxImageSize".
+- The tree at the tip of the branch is identical to the one before the fixups were folded in.
+
+A replay built each of the rewritten T1, T2 and T3 in debug mode: after each, the 23 unit tests and the 12 module tests of the two series pass. At the tip, the six configurations of the example exit normally, and their received powers are identical to the ones of revision 2, which were identical to the ones before C11: the new view of the example changes nothing in Cmdenv. C10, whose rewritten commit changes only the README, was not built again; the commits between it and T1 differ from their earlier versions only by that README. `check-commits.sh`, `whatsnew.py check` and `check-architecture.sh` for the directories of the visualizer pass at the tip.
+
+### 10.3 What was not verified
+
+- As in section 9.3: the release build, the map projection, a change of the view during a run, and a large SRTM tile.
+- Qtenv keeps the zoom of each network in the user's `.qtenvrc`. A user who zoomed out on the earlier version of the example sees the new one small until the zoom is reset to 1.
