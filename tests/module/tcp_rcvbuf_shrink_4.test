@@ -1,0 +1,86 @@
+%description:
+Tests that windowShrinkAllowed does not shrink the window without a window
+scale. The parameter claims Linux with tcp_shrink_window=1 (Tcp.ned:503), and
+Linux shrinks the window only when a non-zero receive window scale is in
+effect. This connection has no window scale (tcp-scenario.ini keeps window
+scaling off). The scenario is that of tcp_rcvbuf_shrink_1 without window
+scaling: the server has a receive buffer of 20000 bytes, so its first offer is
+half of it (10000), and its application reads late. Each 1000-byte segment
+costs the truesize of its Linux skb (2280 bytes), and the free buffer counts at
+the measured ratio of payload to truesize (112/256). So the free space falls
+faster than the data arrives: 7752 after the first segment, which would move
+the right edge back (1001 + 7752 is less than 10001). Without a window scale,
+the server never moves the right edge back, as RFC 9293 asks (SHLD-14): the
+edge stays at 10001, and the offers are 9000, 8000, down to 2000 after 8000
+bytes.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+cmdenv-log-prefix="[%c]: "
+
+sim-time-limit = 2s
+*.cli_app.sendScript="1.0 8000"
+*.*_tcp.mss = 1000
+*.*_tcp.delayedAcksEnabled = false
+*.srv_tcp.receiveBufferSize = 20000B
+*.srv_tcp.windowShrinkAllowed = true
+*.srv_app.autoRead=false
+*.srv_app.readScript="3 20000"
+
+include ../../lib/defaults.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The connection has no window scaling: B001 carries no WinScale (tcp-scenario.ini keeps it off). Linux with
+%# tcp_shrink_window=1 shrinks only "if a non-zero receive window scaling factor is also in effect"
+%# (ip-sysctl.rst:1213-1216; tcp_output.c:309, 3341-3344). Else it never moves the right edge back: an offer below
+%# the window still open becomes that window (tcp_output.c:309-313). RFC 9293: "A TCP receiver SHOULD NOT shrink
+%# the window" (rfc9293.txt:2150-2151). So each ACK offers the window up to the edge 10001 of B001. The free space
+%# at the ratio after 1 to 8 segments (7752, 6755, 5757, 4760, 3762, 2765, 1767, 770) rounds down to a multiple of
+%# 1000 (tcp_output.c:3384-3395), and 770 is less than one MSS, so it gives 0 (tcp_output.c:3348-3367): each of
+%# these is less than the window still open. The client sends as in a run that shrinks: its cwnd, and then the end
+%# of its 8000 bytes, stop it before either edge.
+%contains: postrun-command(1).out
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 10000   Option(s): MaxSegSize(1000)
+cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
+[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
+srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
+[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 9000
+[1.005 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384
+[1.005 A005] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384
+[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 8000
+[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 3001 win 7000
+[1.009 A006] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384
+[1.009 A007] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384
+[1.009 A008] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384
+[1.009 A009] A.1000 > B.2000: A 6001:7001(1000) ack 501 win 16384
+[1.011 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 6000
+[1.011 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 5000
+[1.011 B007] A.1000 < B.2000: A 501:501(0) ack 6001 win 4000
+[1.011 B008] A.1000 < B.2000: A 501:501(0) ack 7001 win 3000
+[1.013 A010] A.1000 > B.2000: A P 7001:8001(1000) ack 501 win 16384
+[1.015 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 2000
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
