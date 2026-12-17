@@ -1,0 +1,3 @@
+The ACK of a crossing SYN-ACK reports no D-SACK for the SYN
+
+In a simultaneous open with SACK and D-SACK, the immediate ACK of the SYN-ACK of the other side reported the repeated SYN by a D-SACK block, as Linux does. RFC 2883 uses a D-SACK block only for duplicate data, and a SYN is no data. Now the ACK carries no D-SACK block. The new parameter dsackForRepeatedSyn, true in LinuxTcp, keeps the D-SACK of Linux. Simulations with simultaneous opens and D-SACK change in the options of that ACK.

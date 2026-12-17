@@ -3,9 +3,31 @@ Test connection setup: simultaneous active open by A and B, with SACK.
   A,B: INIT --> SYN_SENT --> SYN_RCVD --> ESTABLISHED
 Each side reads the options of the crossing SYN, so both SYN-ACKs carry the
 MSS and SACK-permitted options, and SACK is on. Each SYN-ACK repeats the SYN
-that the other side already has, so each side reports that one sequence
-number by a D-SACK (RFC 2883), with an immediate ACK, as Linux
-tcp_data_queue() does.
+that the other side already has, and each side answers it with an immediate
+ACK (RFC 9293 section 3.10.7.4: "If an incoming segment is not acceptable, an
+acknowledgment should be sent in reply", rfc9293.txt:3523-3527; Linux:
+tcp_data_queue() forces an immediate ACK for a segment that ends at RCV.NXT,
+tcp_input.c:5665-5674).
+
+The sources differ on when each side enters ESTABLISHED, and the test accepts
+both orders. Figure 7 enters ESTABLISHED at the crossing SYN-ACK, whose ACK
+acknowledges the SYN (rfc9293.txt:1297-1301), and so does Linux: the SYN-ACK
+ends at RCV.NXT, so tcp_sequence() takes it (tcp_input.c:4816-4817), and the
+check of a SYN passes it on to the processing of its ACK
+(tcp_input.c:6415-6419); the state lines then come before A003 and B003. The
+text of section 3.10.7.4 drops the SYN-ACK as not acceptable
+(rfc9293.txt:3529-3530), so that each side enters ESTABLISHED only at the ACK
+of the other, after A003 and B003; but it refers to Appendix A.2 for this
+case (rfc9293.txt:3516-3517), which says that the sequence number validation
+can keep the ACK of a simultaneous open from being processed, and leaves the
+mitigation to the implementations (rfc9293.txt:4937-4950).
+
+The ACKs A003 and B003 have no SACK option: "A D-SACK block is only used to
+report a duplicate contiguous sequence of data" (RFC 2883 section 4,
+rfc2883.txt:189-190), and a SYN is no data. Linux reports the sequence number
+of the SYN by a D-SACK (tcp_data_queue(), tcp_input.c:5670), which LinuxTcp
+keeps by dsackForRepeatedSyn (Tcp.ned:613); dsackEnabled is a default (it
+follows sackSupport, Tcp.ned:517), so the RFC decides for the default.
 
 %inifile: omnetpp.ini
 [General]
@@ -39,24 +61,30 @@ include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "^\[testing\]" test.out > test_1.out || true
-%contains: test_1.out
-[testing]: cli_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
-[testing]: srv_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
-[testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP SackPermitted
-[testing]: [0.001 B001] A.1000 < B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP SackPermitted
-[testing]: srv_tcp: SYN_SENT --> SYN_RCVD  (on RCV_SYN)
-[testing]: cli_tcp: SYN_SENT --> SYN_RCVD  (on RCV_SYN)
-[testing]: [0.003 B002] A.1000 < B.2000: A S 0:0(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP NOP SackPermitted
-[testing]: [0.003 A002] A.1000 > B.2000: A S 0:0(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP NOP SackPermitted
-[testing]: cli_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[testing]: srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[testing]: [0.005 A003] A.1000 > B.2000: A 1:1(0) ack 1 win 16384   Option(s): NOP NOP SACK[0,1)
-[testing]: [0.005 B003] A.1000 < B.2000: A 1:1(0) ack 1 win 16384   Option(s): NOP NOP SACK[0,1)
-[testing]: [1.001 A004] A.1000 > B.2000: A P 1:101(100) ack 1 win 16384
-[testing]: [1.001 B004] A.1000 < B.2000: A P 1:101(100) ack 1 win 16384
-[testing]: [1.203 B005] A.1000 < B.2000: A 101:101(0) ack 101 win 16384
-[testing]: [1.203 A005] A.1000 > B.2000: A 101:101(0) ack 101 win 16384
-[testing]: [1.204] tcpdump finished, A:5 B:5 segments
+%# the ESTABLISHED lines come before A003 and B003 (Figure 7, Linux) or after them, in either order (the text of
+%# section 3.10.7.4); see the description
+%contains-regex: test_1.out
+\[testing\]: cli_tcp: INIT --> SYN_SENT  \(on OPEN_ACTIVE\)
+\[testing\]: srv_tcp: INIT --> SYN_SENT  \(on OPEN_ACTIVE\)
+\[testing\]: \[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted
+\[testing\]: \[0\.001 B001\] A\.1000 < B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted
+\[testing\]: srv_tcp: SYN_SENT --> SYN_RCVD  \(on RCV_SYN\)
+\[testing\]: cli_tcp: SYN_SENT --> SYN_RCVD  \(on RCV_SYN\)
+\[testing\]: \[0\.003 B002\] A\.1000 < B\.2000: A S 0:0\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted
+\[testing\]: \[0\.003 A002\] A\.1000 > B\.2000: A S 0:0\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted
+(?:\[testing\]: cli_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[testing\]: srv_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[testing\]: \[0\.005 A003\] A\.1000 > B\.2000: A 1:1\(0\) ack 1 win 16384
+\[testing\]: \[0\.005 B003\] A\.1000 < B\.2000: A 1:1\(0\) ack 1 win 16384
+|\[testing\]: \[0\.005 A003\] A\.1000 > B\.2000: A 1:1\(0\) ack 1 win 16384
+\[testing\]: \[0\.005 B003\] A\.1000 < B\.2000: A 1:1\(0\) ack 1 win 16384
+\[testing\]: (cli|srv)_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[testing\]: (?!\1)(?:cli|srv)_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+)\[testing\]: \[1\.001 A004\] A\.1000 > B\.2000: A P 1:101\(100\) ack 1 win 16384
+\[testing\]: \[1\.001 B004\] A\.1000 < B\.2000: A P 1:101\(100\) ack 1 win 16384
+\[testing\]: \[1\.203 B005\] A\.1000 < B\.2000: A 101:101\(0\) ack 101 win 16384
+\[testing\]: \[1\.203 A005\] A\.1000 > B\.2000: A 101:101\(0\) ack 101 win 16384
+\[testing\]: \[1\.204\] tcpdump finished, A:5 B:5 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -460,15 +460,19 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
         }
 
         // A SYN-ACK that completes a simultaneous open repeats the SYN that this
-        // side already received: report its one sequence number by a D-SACK, with
-        // an immediate ACK, as Linux tcp_data_queue() does for a segment below
-        // rcv_nxt (RFC 2883)
+        // side already received: with SACK and D-SACK in use, it gets an immediate
+        // ACK, as Linux tcp_data_queue() sends for a segment below rcv_nxt. A D-SACK
+        // block reports only "a duplicate contiguous sequence of data" (RFC 2883
+        // section 4, rfc2883.txt:189-190), and a SYN is no data; dsackForRepeatedSyn
+        // reports its one sequence number by a D-SACK, as Linux does
         if (tcpHeader->getSynBit() && state->sack_enabled && state->dsack_enabled
                 && seqLess(tcpHeader->getSequenceNo(), state->rcv_nxt))
         {
-            state->start_seqno = tcpHeader->getSequenceNo();
-            state->end_seqno = tcpHeader->getSequenceNo() + 1;
-            state->snd_dsack = true;
+            if (state->dsackForRepeatedSyn) {
+                state->start_seqno = tcpHeader->getSequenceNo();
+                state->end_seqno = tcpHeader->getSequenceNo() + 1;
+                state->snd_dsack = true;
+            }
             state->ack_now = true;
             sendAck();
         }

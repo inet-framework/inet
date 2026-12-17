@@ -1145,6 +1145,7 @@ void TcpConnection::configureStateVariables()
     state->synLinearTimeouts = tcpMain->par("synLinearTimeouts");
     state->dropSynData = tcpMain->par("dropSynData");
     state->resendSynAckForRepeatedSyn = tcpMain->par("resendSynAckForRepeatedSyn");
+    state->dsackForRepeatedSyn = tcpMain->par("dsackForRepeatedSyn");
     state->cwndLimitedSlowStart = tcpMain->par("cwndLimitedSlowStart");
     state->cwndLimitedCongestionAvoidance = tcpMain->par("cwndLimitedCongestionAvoidance");
     state->linuxZeroWindowProbe = !strcmp(tcpMain->par("zeroWindowProbe").stringValue(), "linux");

@@ -1,0 +1,86 @@
+%description:
+
+Tcp.dsackForRepeatedSyn:rfc -- the ACK of the SYN-ACK that completes a simultaneous open has no D-SACK block.
+
+The claim (Tcp.ned): "with dsackEnabled, the immediate ACK of a SYN-ACK that completes a
+simultaneous open reports the SYN that it repeats by a D-SACK block, as Linux (tcp_data_queue());
+true departs from RFC 2883 section 4, whose D-SACK block reports only "a duplicate contiguous
+sequence of data", and a SYN is no data; false: that ACK has no D-SACK block".
+
+The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
+TcpConnection::processSegment1stThru8th(), at a SYN-ACK in SYN_RCVD that lies below RCV.NXT, sends
+the immediate ACK without a D-SACK block, with false. This test separates "rfc" from "linux".
+
+Host under test: host1. host1 opens a connection from port 1000 to port 2000 of host2, and host2 one
+from port 2000 to port 1000 of host1, both at 0.1 s, so their SYNs cross: a simultaneous open (RFC
+9293 section 3.5, Figure 7). Both support SACK, so D-SACK is on (dsackEnabled follows sackSupport).
+Each side answers the SYN of the other with a SYN-ACK in SYN_RCVD, and the SYN-ACK of host2 repeats
+the SYN that host1 already has; host1 answers it with an immediate ACK. SACK is in use on the
+connection of host1: host2's SYN and host1's SYN-ACK carry SACK-Permitted (RFC 2018 section 2).
+Observation: level 1, the first segment of host1 after the SYN-ACK of host2 is the ACK of that
+SYN-ACK, and it has no SACK option: "A D-SACK block is only used to report a duplicate contiguous
+sequence of data" (RFC 2883 section 4, rfc2883.txt:189-190), and a SYN is no data. An ACK with a
+D-SACK block of the SYN, as Linux sends it (tcp_data_queue(), tcp_input.c:5670), fails.
+
+%# parameter: Tcp.dsackForRepeatedSyn
+%# class: rfc
+%# value: false
+%# key: *.host1.tcp.dsackForRepeatedSyn
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpMutations.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpDsackForRepeatedSynRfc")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().bind(1000); app.socket().connect(app.addressOf("host2"), 2000); })
+                 .describe("host1 opens a connection from port 1000 to port 2000 of host2"))
+        .act(action().at(0.1).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.socket().bind(2000); app.socket().connect(app.addressOf("host1"), 1000); })
+                 .describe("host2 opens a connection from port 2000 to port 1000 of host1"))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .capture("peerIsn", "tcp.sequenceNo")
+                  .describe("the SYN of host2 at host1, which crosses the SYN of host1, with SACK-Permitted")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("the SYN-ACK of host1 for the SYN of host2, with SACK-Permitted: SACK is in use")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.sequenceNo == {peerIsn}")
+                  .describe("the SYN-ACK of host2 at host1, which repeats the SYN of host2")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo == {peerIsn} + 1")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) == 0; })
+                  .describe("the ACK of host1 for the SYN-ACK of host2: no SACK option")
+                  .within(0.01));
+}
+
+%activity:
+EV << "TcpDsackForRepeatedSynRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.dsackForRepeatedSyn = false    # the parameter under test
+*.host1.app[0].typename = "TcpTestApp"
+*.host2.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpDsackForRepeatedSynRfc: PASS

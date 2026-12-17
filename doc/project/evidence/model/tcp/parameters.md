@@ -382,6 +382,8 @@ Run on 2026-10-29, worktree `inet-tcp-parameter-tests`, debug mode. The host und
 | `Tcp.softIcmpErrorsAbortSetup:linux-ipv6` | `true` | — | over IPv6, a Time Exceeded aborts SYN_SENT | code: `TcpConnection::processIcmpv6Error()` | W | R6, T | [TcpSoftIcmpErrorsAbortSetupLinuxIpv6](../../../../../tests/protocol/tcp/parameter/close/TcpSoftIcmpErrorsAbortSetupLinuxIpv6.test) | PASS |
 | `Tcp.icmpSequenceCheck:off` | `false` | — | an ICMP error that quotes a sequence number outside SND.UNA to SND.MAX counts | NED; code: `TcpConnection::isIcmpErrorInWindow()` | W | R, T | [TcpIcmpSequenceCheckOff](../../../../../tests/protocol/tcp/parameter/close/TcpIcmpSequenceCheckOff.test) | PASS |
 | `Tcp.icmpSequenceCheck:on` | `true` | LinuxTcp | such an ICMP error is ignored | NED; code: the same | W | R, T | [TcpIcmpSequenceCheckOn](../../../../../tests/protocol/tcp/parameter/close/TcpIcmpSequenceCheckOn.test) | PASS |
+| `Tcp.dsackForRepeatedSyn:rfc` | `false` | — | the ACK of the SYN-ACK that completes a simultaneous open has no D-SACK block | NED; code: `TcpConnection::processSegment1stThru8th()` | W | P, K | [TcpDsackForRepeatedSynRfc](../../../../../tests/protocol/tcp/parameter/close/TcpDsackForRepeatedSynRfc.test) | PASS |
+| `Tcp.dsackForRepeatedSyn:linux` | `true` | LinuxTcp | that ACK reports the SYN by a D-SACK block, as Linux | NED; code: the same | W | P, K | [TcpDsackForRepeatedSynLinux](../../../../../tests/protocol/tcp/parameter/close/TcpDsackForRepeatedSynLinux.test) | PASS |
 
 ### ecn — ECN and AccECN
 
