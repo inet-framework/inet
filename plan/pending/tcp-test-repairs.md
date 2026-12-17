@@ -1126,6 +1126,19 @@ The second session (from 2026-12-09) works on another machine, with other places
     pins their statistical tests, in commits of the repository `statistics`; the three commits of
     failing tests of the group join their repairs; checked with TcpLwip enabled. Then this record.
     The 7 commits of failing tests of the other groups stay on the branch for their repairs.
+  - Group 7 done on 2026-12-17. The user approved the pull request (gate B, "Yes"); the statistics
+    branch `topic/tcp-test-repairs` (`52a3da7f05`, `6bf29e4391`) was force-pushed first with a lease
+    (its old commits of group 5 were on statistics master already), then the INET branch; it landed
+    through #1733 on 2026-12-17 (21:49 UTC, merge queue), after the push gates (`runs/s9-land7-gates`:
+    both builds; the three project-wide scans as on master; check-source-seals, check-catalog and
+    check-pull-request with the pins found; the 306 packetdrill wrappers in the image of the CI, 303
+    PASS and the 3 expected failures; the fingerprint selection with TcpLwip, 866 PASS and 0 FAIL)
+    and a green CI; the workflow of the baselines kept the two statistics commits on its master,
+    with the mark `3fd51e7dc3`. On master the commits are `4c2a7d22c2` (the record of group 6),
+    `2a4d2e16cf` (the comment commit), `f75d2682e1` (11), `4af3ada3be` (17), `dd9b45db5c` (27) and
+    the plan commit `74e0ebafda`; `git range-diff` shows each equal to the approved commit. Group 7
+    used about 1.4 M tokens. Next: groups 8 and 9 by R19, and the findings 60 and 61, which have no
+    group yet; the choice of the user.
   - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
     2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
     because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
@@ -1170,6 +1183,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     branch, which lands with its repair):
     11. F-s3a-1: no change-triggered ACK of AccECN, CE data after a packet that was not CE
         (rfc9768.txt:1553-1555; `tcp_accecn_1`, `_8`, `tcp_accecn_option_1`, `_2`); small.
+        **Repaired** in group 7 of S9: the change-triggered ACK of RFC 9768; LinuxTcp keeps the rule of
+        Linux by `accEcnChangeTriggeredAck` (R21.1). Landed through #1733 as `f75d2682e1`.
     12. F-s3a-2: no PSH on a record that TCP_CORK held (Tcp.ned:529; Linux tcp.c:750-751;
         `tcp_eor_1`); small.
         **Repaired** in group 5 of S9: the segment that ends a held record carries PSH. Landed
@@ -1194,6 +1209,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         Landed through #1731 as `a03edeaf49`.
     17. F-s3b-1: DCTCP.Alpha starts at 0 (rfc8257.txt:345-347; new `Rfc8257AlphaStartsAtOne`);
         small; the DCTCP fingerprints move.
+        **Repaired** in group 7 of S9: DCTCP.Alpha starts at 1; the field is `dctcpAlpha` (R21.3).
+        Landed through #1733 as `4af3ada3be`.
     18. F-s3b-2: Limited Transmit data counts in FlightSize at the start of a recovery
         (`Rfc5681LimitedTransmitBeyondWindow`, RACK; a new test of the DupThresh mode); small.
         Decided by R9: with RACK and without SACK, the Limited Transmit data is the data that the
@@ -1252,6 +1269,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         rfc3168.txt:970-972; Linux tcp_input.c:3868-3874; `tcp_ecn_reno_1`, `tcp_ecn_newreno_1`; also
         TcpCubic); processEce() returns false for an ECE ACK inside the reaction window, and the
         growth runs; small.
+        **Repaired** in group 7 of S9: an ECN-Echo ACK grows no cwnd, in TcpReno, TcpNewReno, TcpCubic
+        and DcTcp (R21.2). Landed through #1733 as `dd9b45db5c`.
     28. F-s5e-1 (found in S5): a long write gets PSH only at its end, where Linux sets the forced
         PSH on every second full skb (tcp.c:687-695, 1388-1393; size goal from the MSS less the option
         bytes, tcp.h:840-848; `TcpPushSegmentsOnWriteBoundaryLongWrite`); the model computes the size
