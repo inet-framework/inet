@@ -1,0 +1,97 @@
+%description:
+Tests that one timeout of a Fast Open SYN stops Fast Open, with the default
+fastopenBlackholeTimeout (3600 s). RFC 7413 section 4.1.3.1: "Negative
+responses include the server not acknowledging the data in the SYN, ICMP error
+messages, and (most importantly) no response (SYN-ACK) from the server at all,
+i.e., connection timeout", and "For any negative responses, the client SHOULD
+disable Fast Open on the specific path ... at least temporarily"
+(rfc7413.txt:534-537, 544-546). Section 7.1: the protocol deals with paths that
+drop SYNs with data or options "by falling back to the regular TCP handshake
+and retransmitting the SYN without data or cookie options after the initial SYN
+timeout. Moreover, the implementation is recommended to negatively cache such
+incidents to avoid recurring timeouts" (rfc7413.txt:1043-1047). Connection 1
+caches the cookie. The tester deletes the SYN of connection 2, which carries
+the cookie and 200 bytes, so it times out once. The client sends the SYN again
+without data and without the Fast Open option; its SYN-ACK acknowledges only
+the SYN, which section 4.2.2 names as the sign of a path that drops Fast Open
+SYNs (rfc7413.txt:735-740), and the first ACK carries the 200 bytes ("The
+client SHOULD retransmit any unacknowledged data in the first ACK packet",
+rfc7413.txt:722-724). So connection 3, which asks for Fast Open at t=20 s from
+the same client address to the same server address and port (the path, whose
+cache "should include remote port numbers", rfc7413.txt:544-548), sends its SYN
+without a Fast Open option and without data. The model detects the black hole
+at the first timeout of a Fast Open SYN (Tcp.ned:601;
+TFO_BLACKHOLE_REXMIT_COUNT, TcpConnection.h:46;
+TcpConnectionRcvSegment.cc:2112-2117). Linux detects it only at the third
+timeout (tcp_fastopen_active_detect_blackhole(), tcp_fastopen.c:674-688), and
+LinuxTcp turns the detection off, as Linux by default (fastopenBlackholeTimeout
+= 0s, LinuxTcp.ned:94), so the default follows the RFC.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+cmdenv-log-prefix="[%c]: "
+
+*.cli_app.fastOpen=true
+*.cli_app.tOpen2=1s
+*.cli_app.active2=true
+*.cli_app.localPort2=1001
+*.cli_app.tSend2=1s
+*.cli_app.sendBytes2=200B
+*.cli_app.fastOpen2=true
+*.cli_app.tOpen3=20s
+*.cli_app.active3=true
+*.cli_app.localPort3=1002
+*.cli_app.tSend3=20s
+*.cli_app.sendBytes3=200B
+*.cli_app.fastOpen3=true
+*.srv_app.tOpen2=1s
+*.srv_app.localPort2=2000
+*.srv_app.tOpen3=20s
+*.srv_app.localPort3=2000
+
+*.tcptester.script="a3 delete"
+*.cli_tcp.fastopenClientEnabled = true
+*.srv_tcp.fastopenServerEnabled = true
+
+include ../../lib/defaults.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The first block starts inside the line of the deleted SYN A003, after its flags: the SYN carries the cookie and
+%# the 200 bytes, and its flags are not the subject here. A004 is the retransmission at the initial RTO of 3 s
+%# (tcp-scenario.ini), and B002 has the clock ISN of the server at t=4.002 (250000 per second).
+%contains: postrun-command(1).out
+S 250000:250200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)# deleting
+[4.001 A004] A.1001 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024)
+srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+[4.003 B002] A.1001 < B.2000: A S 1000500:1000500(0) ack 250001 win 16384   Option(s): MaxSegSize(1024)
+cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
+[4.005 A005] A.1001 > B.2000: A P 250001:250201(200) ack 1000501 win 16384
+srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
+%#--------------------------------------------------------------------------------------------------------------
+%contains: postrun-command(1).out
+[20.001 A006] A.1002 > B.2000: S 5000000:5000000(0) win 16384   Option(s): MaxSegSize(1024)
+srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
