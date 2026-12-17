@@ -190,10 +190,19 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
         readHeaderOptions(tcpHeader);
     }
 
+    // RFC 7323 appendix D saves TS.Recent before the acceptability test (rfc7323.txt:2326-2327),
+    // so that the ACK of a segment that the test rejects echoes it (rfc7323.txt:2340-2342),
+    // as for the copy that a lost ACK made the sender send again (rfc7323.txt:2583-2587).
+    // tsRecentAfterAckCheck: of the segments that the window test rejects, only a copy that ends
+    // at RCV.NXT, which tcp_sequence() of Linux lets pass (tcp_input.c:4816)
+    bool tsRecentFirst = !state->tsRecentAfterAckCheck || tcpHeader->getSequenceNo() + tcpSegment->getByteLength() - tcpHeader->getHeaderLength().get<B>() == state->rcv_nxt;
+    if (acceptable && tsRecentFirst)
+        updateTsRecent(tcpHeader);
+
     if (acceptable)
         acceptable = isSegmentAcceptable(tcpSegment, tcpHeader);
 
-    if (acceptable)
+    if (acceptable && !tsRecentFirst)
         updateTsRecent(tcpHeader);
 
     int payloadLength = tcpSegment->getByteLength() - tcpHeader->getHeaderLength().get<B>();

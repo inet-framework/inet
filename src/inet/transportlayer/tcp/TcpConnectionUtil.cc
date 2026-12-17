@@ -2926,7 +2926,7 @@ bool TcpConnection::processTSOption(const Ptr<const TcpHeader>& tcpHeader, const
             EV_DETAIL << "Setting ts_recent from the handshake segment: ts_recent=" << state->ts_recent << "\n";
         }
     }
-    // a synchronized connection updates TS.Recent after the window test, see updateTsRecent()
+    // a synchronized connection updates TS.Recent before the window test, see updateTsRecent()
 
     return true;
 }
@@ -2935,10 +2935,10 @@ void TcpConnection::updateTsRecent(const Ptr<const TcpHeader>& tcpHeader)
 {
     // RFC 7323 section 5.3: "R3) If an arriving segment satisfies SEG.TSval >= TS.Recent
     // and SEG.SEQ <= Last.ACK.sent (see Section 4.3), then record its timestamp in
-    // TS.Recent", after the window test (R2), so a segment outside the window does not
-    // set it. A RST changes no timestamp state (section 5.2). An older TSval sets
-    // TS.Recent only when TS.Recent is invalid after 24 days of idle time (section 5.5);
-    // else PAWS has dropped the segment.
+    // TS.Recent", before the window test (R2), as appendix D does, so a copy that the window
+    // test rejects sets it too (change (f)(1)). A RST changes no timestamp state (section 5.2).
+    // An older TSval sets TS.Recent only when TS.Recent is invalid after 24 days of idle time
+    // (section 5.5); else PAWS has dropped the segment.
     const TcpOptionTimestamp *option = state->ts_enabled && !tcpHeader->getRstBit() ? findTSOption(tcpHeader) : nullptr;
     if (option == nullptr)
         return;
