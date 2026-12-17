@@ -15,7 +15,9 @@ the application", before step 5 "Send the SYN-ACK packet" (rfc7413.txt:681,
 684), and accept() returns upon receiving a SYN with a valid Fast Open cookie
 and data (rfc7413.txt:1393-1395). So both lines come before the SYN-ACK B002
 reaches the tester, and before the ACK of the client (A004) moves the server
-to ESTABLISHED. A server that holds the data until ESTABLISHED fails.
+to ESTABLISHED. A server that holds the data until ESTABLISHED fails. The
+SYN-ACK of connection 2 may carry a Fast Open option or not, and the Fast Open
+option may have its padding before or after it; the test accepts each.
 
 %inifile: omnetpp.ini
 [General]
@@ -57,17 +59,28 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=0)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
+%# The padding of the Fast Open option is free: the model puts two NOPs before it (alignOptions, Tcp.ned:487), and
+%# Linux puts two NOPs after it (tcp_options_write(), tcp_output.c:824-827), so each line accepts both layouts.
+%contains-regex: postrun-command(1).out
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\) (NOP NOP FastOpen\(cookieLen=0\)|FastOpen\(cookieLen=0\) NOP NOP)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) (NOP NOP FastOpen\(cookieLen=8\)|FastOpen\(cookieLen=8\) NOP NOP)\n
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.501 A003] A.1001 > B.2000: S 125000:125200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+%# The SYN A003 carries all the data that waits in the send queue, so it is the last buffered segment and has PSH (the
+%# dump prints the flags in the order A P R S F, PacketDump.cc:530-549): the TCP "MUST set the PSH bit in the last
+%# buffered segment (i.e., when there is no more queued data to be sent)" (RFC 9293 section 3.9.1.2, MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523). Linux sends its SYN with data without PSH
+%# (tcp_output.c:4229, 4365); the default follows the MUST.
+%# The SYN-ACK B002 "MAY include a Fast Open option" (RFC 7413 section 4.2.2, step 5, rfc7413.txt:684-685). Linux leaves
+%# it out, and sends a new cookie only when the cookie of the client matches its backup key (tcp_fastopen.c:313-318,
+%# 484-490). So B002 ends with the MSS option, or with a cookie of the 8 bytes of this server
+%# (fastopenCookieBytes, Tcp.ned:596) in either layout, and nothing else.
+%contains-regex: postrun-command(1).out
+\[0\.501 A003\] A\.1001 > B\.2000: P S 125000:125200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\) (NOP NOP FastOpen\(cookieLen=8\)|FastOpen\(cookieLen=8\) NOP NOP)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
 srv_app: TCP_I_ESTABLISHED
 srv_app: TCP_I_DATA, 200 bytes
-[0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16384   Option(s): MaxSegSize(1024)
+\[0\.503 B002\] A\.1001 < B\.2000: A S 125500:125500\(0\) ack 125201 win 16384   Option\(s\): MaxSegSize\(1024\)( NOP NOP FastOpen\(cookieLen=8\)| FastOpen\(cookieLen=8\) NOP NOP)?\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.srv_app: received 200 bytes in 1 packets

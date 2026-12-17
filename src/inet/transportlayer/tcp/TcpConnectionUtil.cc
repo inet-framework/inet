@@ -1444,6 +1444,13 @@ void TcpConnection::sendSyn()
     // write header options
     writeHeaderOptions(tcpHeader);
     bool attachSynData = synDataLen > 0 && state->syn_rexmit_count == 0;
+    // pushLastBufferedSegment: a SYN that carries all the queued data is the last
+    // buffered segment, so it has PSH (RFC 9293 section 3.9.1.2, MUST-61), as a segment
+    // of sendSegment(); pushSegmentsOnWriteBoundary replaces the rule, and Linux gives
+    // the SYN only the flags of a SYN (tcp_send_syn_data(), tcp_output.c:4229)
+    if (attachSynData && state->pushLastBuffered && !state->pushOnWriteBoundary
+            && state->iss + 1 + synDataLen == sendQueue->getBufferEndSeq())
+        tcpHeader->setPshBit(true);
     Packet *fp = attachSynData ? sendQueue->createSegmentWithBytes(state->iss + 1, synDataLen) : new Packet("SYN");
 
     state->handshakeSentTime = simTime(); // for the handshake RTT seed on ESTABLISHED

@@ -82,11 +82,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# The third connection is a Fast Open connection without a loss: the SYN carries the cookie and 200 bytes
 %# (ISS 49999), and the SYN-ACK (ISS 50499) acknowledges them, 49999 + 1 + 200 = 50200 (RFC 7413 section 4.2.2).
+%# The SYN carries all the queued data, so it is the last buffered segment and has PSH (RFC 9293 section 3.9.1.2,
+%# MUST-61, rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523).
 %# The options of the SYN may come in any order, and padding may follow the Fast Open option: Linux puts two NOPs
 %# after the cookie (tcp_output.c:824-827), and an End of Option List and zero bytes may end the options
 %# (rfc9293.txt:486-488, 549-553).
 %contains-regex: postrun-command(1).out
-\[0\.201 A003\] A\.1002 > B\.2000: S 49999:50199\(200\) win 16384   Option\(s\):[^\n]* FastOpen\(cookieLen=8\)[^\n]*
+\[0\.201 A003\] A\.1002 > B\.2000: P S 49999:50199\(200\) win 16384   Option\(s\):[^\n]* FastOpen\(cookieLen=8\)[^\n]*
 srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
 \[0\.203 B002\] A\.1002 < B\.2000: A S 50499:50499\(0\) ack 50200 win 16384[^\n]*
 cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)

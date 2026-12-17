@@ -2,11 +2,14 @@
 Tests the text of a SYN without Fast Open (RFC 9293 LISTEN: "any other control
 or text should be queued for processing later"). The client sends 200 bytes on
 its SYN without a cookie (fastopenClientNoCookieRequired), and the server has no
-Fast Open, so its SYN-ACK acknowledges only the SYN. The client sends a bare
-ACK and then the data, which the tester deletes. The server queued the text at
-SEG.SEQ+1, so at ESTABLISHED it delivers the 200 bytes and acknowledges 201.
-Master queued the text one octet too early and never delivered it, so the
-client had to send the data again after its RTO.
+Fast Open, so its SYN-ACK acknowledges only the SYN. The client sends the 200
+bytes again on its first ACK, as RFC 7413 asks ("The client SHOULD retransmit
+any unacknowledged data in the first ACK packet in step 2", rfc7413.txt:723-724),
+and the tester removes the payload of that ACK (a2 nodata), so the server gets
+an ACK without data. The server queued the text at SEG.SEQ+1, so at ESTABLISHED
+it delivers the 200 bytes and acknowledges 201. Master queued the text one octet
+too early and never delivered it, so the client had to send the data again after
+its RTO.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,8 +28,7 @@ sim-time-limit = 10s
 *.cli_app.sendBytes=200B
 *.cli_tcp.fastopenClientEnabled = true
 *.cli_tcp.fastopenClientNoCookieRequired = true
-*.cli_tcp.sendDataWithFirstAck = false
-*.tcptester.script="A3 delete"
+*.tcptester.script="a2 nodata"
 
 include ../../lib/defaults.ini
 
@@ -43,13 +45,20 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The SYN A001 carries all the data that waits in the send queue, so it is the last buffered segment and has PSH (the
+%# dump prints the flags in the order A P R S F, PacketDump.cc:530-549): the TCP "MUST set the PSH bit in the last
+%# buffered segment (i.e., when there is no more queued data to be sent)" (RFC 9293 section 3.9.1.2, MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523). Linux sends its SYN with data without PSH
+%# (tcp_output.c:4229, 4365); the default follows the MUST.
+%# A002 is the first ACK with the 200 bytes (RFC 7413, rfc7413.txt:717-718, 723-724). The tester dumps it after it
+%# removed the payload (TCPTester.cc:404-412), so the line shows the sequence number 1 and no length; PSH stays, as
+%# the segment carried all the queued data. The server gets an ACK without data.
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
+[0.001 A001] A.1000 > B.2000: P S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A 201:201(0) ack 501 win 16384 
-[0.005 A003] A.1000 > B.2000: A P 1:201(200) ack 501 win 16384 # deleting
+[0.005 A002] A.1000 > B.2000: A P 1:1(0) ack 501 win 16384 # removing the payload
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [0.207 B002] A.1000 < B.2000: A 501:501(0) ack 201 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
