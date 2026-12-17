@@ -5,7 +5,7 @@ DcTcp.g:rfc8257 -- in a window without marks, alpha falls by the factor 1 - g, 1
 The claim (DcTcp.ned): "the estimation gain g of the fraction of marked bytes, alpha (RFC 8257
 section 4.2)".
 
-The classes: rfc8257 (1/16, the default of RFC 8257 section 4.2), other (another value up to
+The classes: rfc8257 (1/16, "used in some implementations", rfc8257.txt:526-527), other (another value up to
 1), invalid (0 and less, above 1). The code: DcTcp updates alpha once each window,
 alpha = alpha * (1 - g) + g * M (DcTcp::countBytes()), as RFC 8257 section 3.3 steps 5 and 6
 (rfc8257.txt:408-414), and emits M as load and alpha as calcLoad. This test separates "rfc8257"

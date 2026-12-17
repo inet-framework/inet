@@ -4,7 +4,7 @@ DcTcp.g:invalid -- a gain of 0 stops the run with an error.
 
 The claim: the code accepts a gain above 0 and at most 1.
 
-The classes: rfc8257 (1/16, the default of RFC 8257 section 4.2), other (another value up to
+The classes: rfc8257 (1/16, "used in some implementations", rfc8257.txt:526-527), other (another value up to
 1), invalid (0 and less, above 1). The code: DcTcp updates alpha once each window,
 alpha = alpha * (1 - g) + g * F, from 0, and emits it as calcLoad (DcTcp::processEce()).
 
