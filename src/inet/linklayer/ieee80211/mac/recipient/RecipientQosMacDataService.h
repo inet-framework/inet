@@ -44,6 +44,7 @@ class INET_API RecipientQosMacDataService : public IRecipientQosMacDataService, 
 
     virtual Packet *defragment(std::vector<Packet *> completeFragments);
     virtual Packet *defragment(Packet *mgmtFragment);
+    void deaggregateFrame(Packet *frame, std::vector<Packet *>& output);
 
   public:
     virtual std::vector<Packet *> retireAgreement(RecipientBlockAckAgreement *agreement, bool associationReset) override;
