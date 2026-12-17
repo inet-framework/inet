@@ -1,0 +1,106 @@
+%description:
+
+Tcp.synAckTsecrCheck:rfc -- a SYN-ACK whose TSecr host1 did not send takes host1 to ESTABLISHED.
+
+The claim (Tcp.ned): "true: in SYN_SENT, a SYN-ACK whose TSecr is not a timestamp that this
+connection sent since its first SYN gets an RST <SEQ=SEG.ACK><CTL=RST>, and the connection stays in
+SYN_SENT, as Linux (tcp_rcv_synsent_state_process(), PAWSACTIVEREJECTED); true departs from RFC 9293
+section 3.10.7.3, which enters ESTABLISHED at an acceptable SYN-ACK, and RFC 7323 checks no TSecr of
+a SYN-ACK; false: an acceptable SYN-ACK enters ESTABLISHED whatever its TSecr".
+
+The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
+TcpConnection::processSegmentInSynSent() checks the TSecr of a SYN-ACK only with true. This test
+separates "rfc" from "linux".
+
+Host under test: host1, which opens a connection to host2 at 0.1 s; both support timestamps (the
+default). The timestamp clock of Tcp counts milliseconds of the simulation time, so the SYN of host1
+carries a TSval of about 100. The tap sets the TSecr of the first SYN-ACK of host2 to 5, a value
+that host1 never sent, as a SYN-ACK to an old connection or a forged one carries it; the SYN-ACK
+acknowledges the SYN of host1. Observation: level 1 and 2, host1 answers the SYN-ACK with the ACK
+<SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> (its ISS + 1, and the ISS of host2 + 1) and no RST, and its
+socket is established at once: in SYN-SENT, an acceptable SYN-ACK enters ESTABLISHED (RFC 9293
+section 3.10.7.3, rfc9293.txt:3407-3419), and RFC 7323 checks no TSecr there
+(rfc7323.txt:2247-2259); it allows SEG.TSecr only for "stricter <RST> acceptance checks"
+(rfc7323.txt:1102). An RST, as Linux sends it (PAWSACTIVEREJECTED, tcp_input.c:6852-6858), fails,
+and so does an open only after the next SYN.
+
+%# parameter: Tcp.synAckTsecrCheck
+%# class: rfc
+%# value: false
+%# key: *.host1.tcp.synAckTsecrCheck
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpMutations.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The TSecr of the Timestamps option of a segment (RFC 7323 section 3.2), or -1 without the option.
+static int64_t tsecrOf(const Packet *packet)
+{
+    const auto& header = tcpHeaderOf(packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto option = dynamic_cast<const inet::tcp::TcpOptionTimestamp *>(header->getHeaderOption(i)))
+            return option->getEchoedTimestamp();
+    return -1;
+}
+
+// Sets the TSecr of the Timestamps option of a segment, as a segment that answers no timestamp of the receiver would
+// carry it.
+static void setTsecr(Packet *frame, uint32_t value)
+{
+    rewriteTcpHeader(frame, [value](TcpHeader& header) {
+        for (size_t i = 0; i < header.getHeaderOptionArraySize(); i++)
+            if (auto option = dynamic_cast<inet::tcp::TcpOptionTimestamp *>(header.getHeaderOptionForUpdate(i)))
+                option->setEchoedTimestamp(value);
+    });
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpSynAckTsecrCheckRfc")
+        .intercept(tap("tap").from("host2").filterPacket("tcp.synBit == true && tcp.ackBit == true").nth(1)
+                     .mutate([](Packet *frame) { setTsecr(frame, 5); })
+                     .describe("the first SYN-ACK of host2: TSecr 5, a timestamp that host1 did not send"))
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000); })
+                 .describe("host1 opens a connection to host2"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host1")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.ackNo == {isn} + 1")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tsecrOf(context.event.packet) == 5; })
+                  .capture("peerIsn", "tcp.sequenceNo")
+                  .describe("the SYN-ACK at host1: it acknowledges the SYN, with TSecr 5")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .first()
+                  .assertPacket("tcp.rstBit == false && tcp.synBit == false && tcp.ackBit == true && tcp.sequenceNo == {isn} + 1 && tcp.ackNo == {peerIsn} + 1")
+                  .describe("the next segment of host1: the ACK of the SYN-ACK, no RST")
+                  .within(0.01))
+        .once(on("host1.app[0]").signal("socketEstablished")
+                  .describe("the socket of host1 is established at the SYN-ACK, before the next SYN")
+                  .within(0.01));
+}
+
+%activity:
+EV << "TcpSynAckTsecrCheckRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.synAckTsecrCheck = false    # the parameter under test
+*.host1.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpSynAckTsecrCheckRfc: PASS

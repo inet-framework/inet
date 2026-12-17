@@ -1161,6 +1161,7 @@ void TcpConnection::configureStateVariables()
     state->pushOnWriteBoundary = tcpMain->par("pushSegmentsOnWriteBoundary");
     state->pushLastBuffered = tcpMain->par("pushLastBufferedSegment");
     state->tsRecentAfterAckCheck = tcpMain->par("tsRecentAfterAckCheck");
+    state->synAckTsecrCheck = tcpMain->par("synAckTsecrCheck");
     state->rfc5961AckCheck = tcpMain->par("rfc5961AckCheck");
     state->dropBeyondWindowEdge = tcpMain->par("dropBeyondWindowEdge");
     state->urgentOutOfBand = tcpMain->par("urgentOutOfBand");

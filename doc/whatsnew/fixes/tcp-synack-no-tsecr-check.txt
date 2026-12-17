@@ -1,0 +1,3 @@
+A SYN-ACK with an unknown timestamp echo opens the connection in SYN-SENT
+
+A connection in SYN-SENT with timestamps answered a SYN-ACK whose timestamp echo it had not sent with a reset and stayed in SYN-SENT, as the PAWS check of Linux does. RFC 9293 enters ESTABLISHED at an acceptable SYN-ACK, and RFC 7323 makes no such check there. Now the connection opens. The new parameter synAckTsecrCheck, true in LinuxTcp, keeps the check of Linux. Simulations in which a SYN-ACK echoes a timestamp that the client did not send change.

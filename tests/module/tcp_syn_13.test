@@ -1,9 +1,14 @@
 %description:
 Test connection setup with timestamps: a SYN-ACK whose TSecr this side did
-not send gets an RST (RFC 7323, Linux PAWSACTIVEREJECTED). The tester sets
-the TSecr of B's SYN-ACK to 5, which lies before A's SYN (TSval 1000). A
-sends an RST and stays in SYN_SENT; B returns to LISTEN. A's retransmitted
-SYN at t=4 then completes the handshake.
+not send. The tester sets the TSecr of B's SYN-ACK to 5, which lies before
+A's SYN (TSval 1000). The SYN-ACK acknowledges A's SYN, so A enters
+ESTABLISHED and sends the ACK <SEQ=SND.NXT><ACK=RCV.NXT> (RFC 9293 section
+3.10.7.3, rfc9293.txt:3407-3419), with TSecr = TS.Recent, the TSval of the
+SYN-ACK (RFC 7323 Appendix D, rfc7323.txt:2247-2259). RFC 7323 checks no
+TSecr of a SYN-ACK; it allows SEG.TSecr only for "stricter <RST> acceptance
+checks" (rfc7323.txt:1102). Linux sends an RST and stays in SYN_SENT
+(PAWSACTIVEREJECTED, tcp_input.c:6852-6858), which LinuxTcp keeps by
+synAckTsecrCheck (Tcp.ned:614); the default follows the RFC.
 
 %inifile: omnetpp.ini
 [General]
@@ -23,13 +28,12 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: grep "^\[testing\]\|PAWSACTIVEREJECTED" test.out > test_1.out || true
+%postrun-command: grep "^\[testing\]" test.out > test_1.out || true
 %contains: test_1.out
 [testing]: [1.003 B001] A.1000 < B.2000: A S 250500:250500(0) ack 250001 win 16384   Option(s): MaxSegSize(1024) NOP NOP TS(1002,5)# changing TSecr
-[]: SYN-ACK TSecr 5 outside [1000, 1004]: sending RST (PAWSACTIVEREJECTED)
-[testing]: [1.005 A002] A.1000 > B.2000: R 250001:250001(0) win 0
-[testing]: srv_tcp: SYN_RCVD --> LISTEN  (on RCV_RST)
-[testing]: [4.001 A003] A.1000 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP TS(4000,0)
+[testing]: cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
+[testing]: [1.005 A002] A.1000 > B.2000: A 250001:250001(0) ack 250501 win 16384   Option(s): NOP NOP TS(1004,1002)
+[testing]: srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -217,8 +217,8 @@ import inet.transportlayer.contract.ITcp;
 //    Deviations: the timestamp clock is the simulation clock in milliseconds;
 //    `windowScalingFactor` may pin the shift count instead of deriving it from
 //    `advertisedWindow`.
-//    Linux, by parameter: TS.Recent is taken only after the ACK check of the
-//    segment (`tsRecentAfterAckCheck`).
+//    Linux, by parameter: TS.Recent after the ACK check (`tsRecentAfterAckCheck`),
+//    and an RST for a SYN-ACK with a foreign TSecr (`synAckTsecrCheck`).
 //
 //  - RFC 2018 - TCP Selective Acknowledgment Options
 //    SACK-Permitted and SACK, on by default (`sackSupport`) and used when both ends
@@ -611,6 +611,7 @@ simple Tcp extends SimpleModule like ITcp
         bool abortRstWithAck = default(false); // true: the RST of an abort carries the ACK bit and RCV.NXT, as Linux (tcp_send_active_reset()); false: <SEQ=SND.NXT><CTL=RST> of RFC 9293; true departs from that reset of the ABORT call (RFC 9293 section 3.10.5), although section 3.1 says that an established connection always sends the acknowledgment number
         bool tsRecentAfterAckCheck = default(false); // false: TS.Recent takes the TSval of each acceptable segment before its ACK is processed (RFC 7323 section 5.3, R3); true: not from a segment whose ACK fails the check, an ACK of data that was not sent or, with rfc5961AckCheck, an ACK below SND.UNA - MAX.SND.WND, as Linux, which updates TS.Recent only after the ACK passes its check (tcp_replace_ts_recent() in tcp_ack()); true departs from R3, which RFC 7323 section 5.3 says MUST be performed on all incoming segments, before the ACK test
         bool dsackForRepeatedSyn = default(false); // with dsackEnabled, the immediate ACK of a SYN-ACK that completes a simultaneous open reports the SYN that it repeats by a D-SACK block, as Linux (tcp_data_queue()); true departs from RFC 2883 section 4, whose D-SACK block reports only "a duplicate contiguous sequence of data", and a SYN is no data; false: that ACK has no D-SACK block
+        bool synAckTsecrCheck = default(false); // true: in SYN_SENT, a SYN-ACK whose TSecr is not a timestamp that this connection sent since its first SYN gets an RST <SEQ=SEG.ACK><CTL=RST>, and the connection stays in SYN_SENT, as Linux (tcp_rcv_synsent_state_process(), PAWSACTIVEREJECTED); true departs from RFC 9293 section 3.10.7.3, which enters ESTABLISHED at an acceptable SYN-ACK, and RFC 7323 checks no TSecr of a SYN-ACK; false: an acceptable SYN-ACK enters ESTABLISHED whatever its TSecr
 
         @display("i=block/wheelbarrow");
         @signal[tcpConnectionAdded];
