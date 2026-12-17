@@ -1,21 +1,29 @@
 %description:
 
-Tcp.windowScalingFactor:auto-boundary -- one byte above the largest window of a shift count, the next shift count.
+Tcp.windowScalingFactor:auto-boundary -- one byte above the largest window of a shift count, the shift count of Linux, ilog2(window) - 15.
 
-The claim (Tcp.ned): "-1 for automatic selection: the smallest shift count that represents
-the largest window that the connection can offer, advertisedWindow [...]".
+The claim (Tcp.ned): "-1 for automatic selection, as Linux tcp_select_initial_window(): ilog2
+of the largest window that the connection can offer, advertisedWindow, [...] less 15, from 0 to
+14; RFC 7323 leaves the value free, and a window in the 2^s - 1 bytes below 2^(16+s) gets s, one
+less than the smallest shift count that represents it, so the connection offers at most 65535
+<< s".
 
 The classes: auto (-1, the default), explicit (0 to 14), invalid (below -1 or above 14),
 too-small (a factor that cannot represent advertisedWindow). The code:
 TcpConnection::configureStateVariables() checks the value, and the options of the SYN select
 the factor. This test separates "auto" from "explicit".
 
-The facet auto-boundary: the largest window of the shift count 1 is 65535 << 1 = 131070 bytes,
-so a window of 131071 bytes needs the shift count 2. A selection that shifts the window down
-with truncation gives 1 (131071 >> 1 = 65535), and the connection cannot offer its last byte.
+The facet auto-boundary: RFC 7323 leaves the shift count to the TCP, "the value that the TCP
+would like to use for its receive window" (rfc7323.txt:480-482), so Linux decides, which the
+claim names (tcp_select_initial_window()): Linux takes clamp(ilog2(space) - 15, 0, 14),
+and the window clamp falls to 65535 << shift count (tcp_output.c:262-273). For a window of
+131071 bytes, ilog2 is 16, so the shift count is 1, and the connection offers at most 65535 << 1
+= 131070 bytes. The smallest shift count that represents 131071 bytes exactly is 2, but it does
+not offer the last byte either: the window field is RCV.WND >> 2 (rfc7323.txt:498-502), at most
+131068 bytes of the 131071. A selection of the smallest exact shift count gives 2.
 
 Host under test: host1, with advertisedWindow = 131071 (a precondition). Observation: level 1,
-the Window Scale option of the SYN of host1 has the shift count 2.
+the Window Scale option of the SYN of host1 has the shift count 1.
 
 %# parameter: Tcp.windowScalingFactor
 %# class: auto-boundary
@@ -38,8 +46,8 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .first()
-                  .assertEvent([](const MatchContext& context) { return tcpWindowScaleOptionOf(context.event.packet) == 2; })
-                  .describe("the SYN of host1, with the shift count 2")
+                  .assertEvent([](const MatchContext& context) { return tcpWindowScaleOptionOf(context.event.packet) == 1; })
+                  .describe("the SYN of host1, with the shift count 1")
                   .within(0.5));
 }
 

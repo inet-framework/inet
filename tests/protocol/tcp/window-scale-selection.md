@@ -18,13 +18,13 @@ The correction takes the largest window directly, as the larger of the receive b
 | 262144 | 2 | 3 | 3 | 524280 |
 | 350000 | 3 | 3 | 3 | 524280 |
 
-For 131071 bytes Linux announces 1, because it computes `ilog2(space) - 15`; INET follows its own NED comment here. No diagram is given: the change is a computation on one host, and the table shows its inputs and results.
+For 131071 bytes Linux announces 1, because it computes `ilog2(space) - 15`. Step S9 of the TCP test repairs (item 43) changed the selection to that of Linux, which RFC 7323 allows (rfc7323.txt:480-482): a window in the 2^s - 1 bytes below 2^(16+s) now gets s, one less than the column "After, both" shows (131071 gets 1), and the connection offers at most 65535 << s; every other window keeps its shift count. No diagram is given: the change is a computation on one host, and the table shows its inputs and results.
 
 ## Direct checks
 
 [TcpWindowScalingFactorAuto.test](parameter/setup/TcpWindowScalingFactorAuto.test) gives host1 a window of 262144 bytes and checks that its SYN announces the shift count 3. Before the correction it failed with 2; after it, it passes. It also fails with each other class of `windowScalingFactor` (the cross-class check).
 
-[TcpWindowScalingFactorAutoBoundary.test](parameter/setup/TcpWindowScalingFactorAutoBoundary.test) gives host1 a window of 131071 bytes, one byte above the largest window of the shift count 1, and checks that its SYN announces 1, the shift count of Linux. [TcpWindowScalingFactorAutoBoundarySynAck.test](parameter/setup/TcpWindowScalingFactorAutoBoundarySynAck.test) gives the same window to host2, the passive opener, and checks that its SYN-ACK announces 1. When the correction landed, both checked 2, the smallest shift count that represents the window; step S6 of the TCP test repairs changed them to the shift count of Linux, which RFC 7323 allows (rfc7323.txt:480-482), and both fail on the correction, which announces 2 (model finding F-s6c-7).
+[TcpWindowScalingFactorAutoBoundary.test](parameter/setup/TcpWindowScalingFactorAutoBoundary.test) gives host1 a window of 131071 bytes, one byte above the largest window of the shift count 1, and checks that its SYN announces 1, the shift count of Linux. [TcpWindowScalingFactorAutoBoundarySynAck.test](parameter/setup/TcpWindowScalingFactorAutoBoundarySynAck.test) gives the same window to host2, the passive opener, and checks that its SYN-ACK announces 1. When the correction landed, both checked 2, the smallest shift count that represents the window; step S6 of the TCP test repairs changed them to the shift count of Linux, which RFC 7323 allows (rfc7323.txt:480-482), and both pass since the selection of Linux (item 43 of S9).
 
 [tcp_synack_window_1.test](../../module/tcp_synack_window_1.test), a module test with an expected output, has a window of 131072 bytes at a passive opener, which already announced 2. It passes unchanged, and so it checks that the correction keeps a shift count that was right.
 

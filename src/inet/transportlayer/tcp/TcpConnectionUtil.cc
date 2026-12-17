@@ -3356,10 +3356,16 @@ TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
                 uint64_t largestWindow = std::max(state->maxRcvBuffer, state->window_clamp);
                 if (state->rcv_ssthresh > 0 && !state->rcvbufLocked)
                     largestWindow = std::max<uint64_t>(largestWindow, state->rcvBufferMax);
-                // the smallest shift count whose largest window represents it
-                state->rcv_wnd_scale = 0;
-                while (((uint64_t)TCP_MAX_WIN << state->rcv_wnd_scale) < largestWindow && state->rcv_wnd_scale < 14) // RFC 7323 section 2.3: "the shift count MUST be limited to 14"
-                    state->rcv_wnd_scale++;
+                // the shift count of Linux tcp_select_initial_window() (tcp_output.c:262-269):
+                // ilog2 of that window, less 15, from 0 to 14 (RFC 7323 section 2.3: "the
+                // shift count MUST be limited to 14"); RFC 7323 leaves the value to the
+                // receiver (rfc7323.txt:480-482). A window in the 2^s - 1 bytes below 2^(16+s)
+                // gets s, one less than the smallest shift count that represents it, and the
+                // offer stops at 65535 << s (updateRcvWnd())
+                int log2Window = 0;
+                for (uint64_t window = largestWindow; window > 1; window >>= 1)
+                    log2Window++;
+                state->rcv_wnd_scale = std::min(std::max(log2Window - 15, 0), 14);
             }
 
             TcpOptionWindowScale *option = new TcpOptionWindowScale();
