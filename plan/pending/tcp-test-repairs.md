@@ -1000,6 +1000,40 @@ The second session (from 2026-12-09) works on another machine, with other places
     `addad0b0ad` and `29a1bc9a87` (36), `36fac7e56b` (44), `4586b9c3e4` (45), `768a03c0a6` (46) and
     the plan commit `11778521c8`; `git range-diff` shows each equal to the approved commit. Group 4
     used about 1.7 M tokens. Next: group 5 waits for the choice of the user.
+  - Group 5, the sender, the persist timer and the close: the user chose it on 2026-12-17 ("Yes";
+    about 2.5 M tokens estimated). Items 12, 15, 16, 20, 28, 32, 33 and 40; items 15 and 16 are
+    large, and item 28 first checks its expected value against tcp_grow_skb() of Linux. One agent
+    makes the preview and a series with one commit for each item (brief `s9e-agent-brief.md`,
+    `runs/s9-e`), with the packetdrill wrappers in the image of the CI before gate A. The preview
+    (`runs/s9-e/report.md`): the eight failing tests pass, item 15 by its second way; item 16 also
+    moves a log line in three session tests; no packetdrill script fails; item 16 moves 15
+    statistical tests (the state vector records FIN-WAIT-1 at the CLOSE) and item 33 moves 36
+    fingerprint runs and 6 more statistical tests (TS.Recent from a resent segment changes the RTT
+    samples), two re-records. The user accepted the seven recommendations of the preview (R18).
+    Candidates of group 5 without a test: a CLOSE queued in SYN-RECEIVED (RFC 9293: processed after
+    ESTABLISHED); the position of the forced PSH mark in an skb of several MSS; with
+    tsRecentAfterAckCheck, an old copy that ends before RCV.NXT does not set TS.Recent. By R18
+    the preview added `firstProbeFromDataWait` (LinuxTcp true) with two tests, and the rule of
+    LinuxTcp under `tsRecentAfterAckCheck`. Two black-box rounds checked the 15 new and changed
+    tests (packets `s9er-01`, `s9er2-01`): `TcpPushSegmentsOnWriteBoundaryLongWrite` offers three
+    segments, so that a PSH at the end of a burst fails; the tests of TCP_NOTSENT_LOWAT separate the
+    two wake rules (the mark raised to 8000; a write of 99000 bytes), and two that can not separate
+    them say so; `tcp_notsent_lowat_1` keeps the delayed ACK on; the claim of Tcp.ned:530 states
+    that the mark is also checked when it changes. The user approved the design and the diff
+    (gate A) on 2026-12-17 ("yes").
+  - Landing of group 5 (prepared on 2026-12-17, brief `s9e-landing-brief.md`, `runs/s9-land5`): on
+    origin/master, the record of group 4; one commit for each item in the order 12, 15, 16, 20,
+    28, 32, 33 and 40, each with its tests and release note (item 15, a definition without a
+    change of behavior, may need none); the commit of item 16 pins the 15 statistical tests and the
+    commit of item 33 records the 36 fingerprint runs and pins the 6 more statistical tests of
+    commits of the repository `statistics`; the eight commits of failing tests of the group join
+    their repairs. Then this record. The 15 commits of failing tests of the other groups stay on
+    the branch for their repairs. The user approved the push (gate B) on 2026-12-17 ("I
+    approve"). The CI of the first push of #1731 failed one statistical test, `examples/inet/
+    bulktransfer -c lwip__inet` (a TcpLwip server and a Tcp client that closes with queued data,
+    so its state vector moves by item 16): the runs of the landing lack the feature TcpLwip, so
+    the selection gave an ERROR for each lwIP run, and the re-record missed the test. The landing
+    series was built again with TcpLwip enabled, and its statistics commits record the test.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1582,6 +1616,24 @@ Settled by the user on 2026-12-09:
   6. Item 44: the immediate ACK of a crossing SYN-ACK still goes only with SACK and D-SACK; RFC
      9293 and Linux always send it, a candidate.
   7. A first commit corrects the README counts that were false on the tip.
+- **R18 The design of group 5 of S9** (2026-12-17, "yes"): seven recommendations from the preview
+  of the sender, persist and close repairs (`runs/s9-e/report.md` of the evidence folder).
+  1. Item 15 takes its second way: no model change; a comment line of TcpConnectionState.msg
+     defines the fall of snd_max at a probe octet that the receiver did not accept; the test
+     accepts the fall or no fall (BSD keeps snd_max). The full repair (60 to 100 lines, reach
+     unknown) and a partial one stay alternatives.
+  2. Item 16 changes only ESTABLISHED: a CLOSE there enters FIN-WAIT-1 at once; CLOSE-WAIT keeps
+     LAST-ACK at the FIN, as the RFC text says; a CLOSE queued in SYN-RECEIVED is a candidate.
+  3. Item 28: the model sets every forced mark (Linux without tcp_grow_skb()), and the test
+     accepts both forms of Linux; the mark rule for an skb of several MSS is a candidate.
+  4. Item 32: Tcp arms the first zero-window probe by SHLD-29; a parameter of Tcp keeps the timing
+     of Linux (one RTO from when the data waits) for LinuxTcp, with two tests (rule D4).
+  5. Item 33: Tcp takes TS.Recent in the order of RFC 7323 Appendix D; LinuxTcp, under
+     tsRecentAfterAckCheck, takes it before the window test only from a copy that ends at RCV.NXT,
+     as tcp_sequence() of Linux (rule D4).
+  6. Item 40: the writer also waits when the unsent bytes equal the mark, as Linux stops a write
+     there.
+  7. Item 20: from SYN-RECEIVED on, TCP_MAXSEG is only stored, as Linux.
 
 No decision is open.
 
