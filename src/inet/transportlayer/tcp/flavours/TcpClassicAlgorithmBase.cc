@@ -246,12 +246,14 @@ bool TcpClassicAlgorithmBase::processEce(uint32_t numBytesAcked)
                 EV_INFO << "cwnd = 1 MSS... reset retransmit timer, no new data until it expires.\n";
             }
             state->eceReactionTime = simTime();
-            state->gotEce = false;
-            return true;
         }
         else
-            EV_INFO << "multiple ECN-Echo ACKs in less than rtt... no ECN reaction\n";
+            EV_INFO << "multiple ECN-Echo ACKs in less than rtt... no ECN reaction and no window growth\n";
         state->gotEce = false;
+        // "The sending TCP SHOULD NOT increase the congestion window in response to the
+        // receipt of an ECN-Echo ACK packet" (rfc3168.txt:970-972), also after the
+        // reduction; Linux grows no cwnd in its CWR state (tcp_cong_control())
+        return true;
     }
     return false;
 }
