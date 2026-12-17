@@ -117,7 +117,7 @@ scalar TestNetwork.b1.eth[0].macLayer.fcsChecker incomingPackets:count 29
 %contains: results/General-#0.sca
 scalar TestNetwork.a3.eth[0].macLayer.fcsChecker incomingPackets:count 102
 %contains: results/General-#0.sca
-scalar TestNetwork.b2.eth[0].macLayer.fcsChecker incomingPackets:count 53
+scalar TestNetwork.b2.eth[0].macLayer.fcsChecker incomingPackets:count 52
 %contains: results/General-#0.sca
 scalar TestNetwork.b2.app[0] packetReceived:sum(packetBytes) 65536
 %contains: results/General-#0.sca

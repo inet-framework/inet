@@ -4,7 +4,12 @@ Tests that the window field of a SYN-ACK is at most 65535 (RFC 7323 section
 scaling and an advertised window of 131072. The tester drops the first SYN-ACK.
 After the SYN of the client turned window scaling on, the server offers
 65535 in each SYN-ACK; its first ACK after the handshake offers the scaled
-131072 (32768 << 2).
+131072 (32768 << 2). At 3.003 the server sends its SYN-ACK again at its timer,
+and it answers the repeated SYN of the client with the plain ACK
+<SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> of RFC 9293 section 3.10.7.4
+(rfc9293.txt:3523-3527; resendSynAckForRepeatedSyn, Tcp.ned:494), which offers
+the scaled window too; no source orders the two, so the test accepts both
+orders.
 
 %inifile: omnetpp.ini
 [General]
@@ -38,11 +43,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 65535   Option(s): MaxSegSize(1024) NOP WinScale(2)# deleting
-[3.001 A002] A.1000 > B.2000: S 0:0(0) win 65535   Option(s): MaxSegSize(1024) NOP WinScale(2)
-[3.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 65535   Option(s): MaxSegSize(1024) NOP WinScale(2)
-[3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 65535   Option(s): MaxSegSize(1024) NOP WinScale(2)
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 65535   Option\(s\): MaxSegSize\(1024\) NOP WinScale\(2\)# deleting
+\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 65535   Option\(s\): MaxSegSize\(1024\) NOP WinScale\(2\)
+\[3\.003 B002\] A\.1000 < B\.2000: (?:(?P<synack>A S 500:500\(0\) ack 1 win 65535   Option\(s\): MaxSegSize\(1024\) NOP WinScale\(2\))|A 501:501\(0\) ack 1 win 32768)
+\[3\.003 B003\] A\.1000 < B\.2000: (?(synack)A 501:501\(0\) ack 1 win 32768|A S 500:500\(0\) ack 1 win 65535   Option\(s\): MaxSegSize\(1024\) NOP WinScale\(2\))
 %contains: postrun-command(1).out
 [4.203 B004] A.1000 < B.2000: A 501:501(0) ack 1001 win 32768
 %#--------------------------------------------------------------------------------------------------------------

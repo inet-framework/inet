@@ -1,11 +1,23 @@
 %description:
 Tests the loss of the SYN-ACK of a TCP Fast Open server that sends data in
 SYN_RCVD (as in tcp_fastopen_srvdata_1). The tester deletes the SYN-ACK of
-connection 2, and the client drops the data segment, which arrives in
-SYN_SENT. At t=3.5 s, the server retransmits the SYN-ACK and answers the
-retransmitted SYN of the client, and its retransmission timer retransmits the
-data: the retransmitted SYN-ACK keeps snd_max over the data. The client
-receives all 3000 bytes.
+connection 2, and the client drops the data segment, which arrives in SYN_SENT.
+At t=3.5 s, the server retransmits the SYN-ACK. RFC 7413 asks for a SYN-ACK
+"with neither data nor Fast Open options" (rfc7413.txt:697-699), and the time
+of the data is free: the model also retransmits it at once, and Linux resends
+only the SYN-ACK there (tcp_fastopen_synack_timer(), tcp_timer.c:457-492) and
+the data later, so the test does not pin the data, and checks that the client
+receives all of it. The server answers the retransmitted SYN of the client with
+a plain ACK: the SYN lies below RCV.NXT, so it is not acceptable, and "If an
+incoming segment is not acceptable, an acknowledgment should be sent in reply
+... <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>" (RFC 9293 section 3.10.7.4,
+rfc9293.txt:3523-3527), here SEQ 126525, after the data. The timer of the
+SYN-ACK and the repeated SYN reach the server at the same time, and no source
+orders them, so the test accepts the SYN-ACK and the plain ACK in either order.
+The client receives all 3000 bytes. Linux answers the repeated SYN with the
+SYN-ACK again (tcp_check_req(), tcp_minisocks.c:726-753), which LinuxTcp keeps
+(resendSynAckForRepeatedSyn = true, LinuxTcp.ned:99); the default is the plain
+ACK of the RFC (Tcp.ned:494).
 
 %inifile: omnetpp.ini
 [General]
@@ -50,10 +62,12 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[3.503 B004] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16384   Option(s): MaxSegSize(1024)
-[3.503 B005] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16384   Option(s): MaxSegSize(1024)
-[3.503 B006] A.1001 < B.2000: A 125501:126525(1024) ack 125201 win 16384 
+%# At 3.503 the server sends the SYN-ACK of the timer and the plain ACK for the repeated SYN, in either order, and the
+%# data may come between them, after them, or later; so each of the two is matched alone, with any segment number
+%contains-regex: postrun-command(1).out
+\[3\.503 B\d{3}\] A\.1001 < B\.2000: A S 125500:125500\(0\) ack 125201 win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+\[3\.503 B\d{3}\] A\.1001 < B\.2000: A 126525:126525\(0\) ack 125201 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.cli_app: received 3000 bytes in 3 packets

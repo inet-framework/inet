@@ -14,9 +14,11 @@ applications close their connections at 2 s. The frame counts of the VLAN 10
 hosts equal those of the same hosts on two separate pairs of plain switches
 without VLANs, run for 3 s (as in VlanIndMapper_1), so they see none of the
 VLAN 20 traffic. b1 and b2 receive only the frames of their own connection
-(checked once by their addresses in a traced run): one SYN, one SYN+ACK and one
-ACK more than on the plain switches with b1 opening at 1 s, because TCP
-retransmits the SYN that waited for the ARP retry. At 2.5 s, after the last frame, the test module deletes the
+(checked once by their addresses in a traced run): one SYN and one ACK more
+than on the plain switches with b1 opening at 1 s, because TCP retransmits the
+SYN that waited for the ARP retry, and b2 answers the repeated SYN with the
+plain ACK of RFC 9293 section 3.10.7.4 (resendSynAckForRepeatedSyn,
+Tcp.ned:494), which b1 does not answer. At 2.5 s, after the last frame, the test module deletes the
 interface eth2 with InterfaceTable::deleteInterface(), and none of the four
 modules holds an entry for eth2 afterwards.
 
@@ -179,7 +181,7 @@ scalar TestNetwork.b1.eth[0].macLayer.fcsChecker incomingPackets:count 29
 %contains: results/General-#0.sca
 scalar TestNetwork.a3.eth[0].macLayer.fcsChecker incomingPackets:count 102
 %contains: results/General-#0.sca
-scalar TestNetwork.b2.eth[0].macLayer.fcsChecker incomingPackets:count 53
+scalar TestNetwork.b2.eth[0].macLayer.fcsChecker incomingPackets:count 52
 %contains: results/General-#0.sca
 scalar TestNetwork.b2.app[0] packetReceived:sum(packetBytes) 65536
 %contains: results/General-#0.sca

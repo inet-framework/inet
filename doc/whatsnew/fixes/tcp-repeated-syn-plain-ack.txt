@@ -1,0 +1,3 @@
+A SYN repeated in SYN-RECEIVED gets the plain ACK of RFC 9293
+
+A server that received a SYN again while it was in SYN-RECEIVED sent the SYN-ACK again, as Linux does. RFC 9293 section 3.10.7.4 answers such a segment with an acknowledgment of SND.NXT and RCV.NXT. The default of resendSynAckForRepeatedSyn is now false, so the server sends that plain ACK; LinuxTcp keeps true. A server in AccECN mode still sends the SYN-ACK again for a SYN that requests AccECN, as RFC 9768 asks, and a repeated SYN without ECN still turns ECT off. Simulations in which the SYN timer of a client fires before the SYN-ACK arrives change, for example on links with a long delay or while a route is found.
