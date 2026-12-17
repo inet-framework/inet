@@ -200,6 +200,15 @@ Here is the configuration:
 This configuration just enables block acks. The default block ack threshold is used,
 i.e. block ack requests are sent after five frames.
 
+In the ``General`` configuration, we also set the :par:`basicPostBarResponseRoundTripTimeBound` parameter of the MAC:
+
+.. literalinclude:: ../omnetpp.ini
+   :start-at: basicPostBarResponseRoundTripTimeBound
+   :end-at: basicPostBarResponseRoundTripTimeBound
+   :language: ini
+
+After a block ack request, the sender continues its TXOP only if the block ack arrives within the round-trip time that this parameter allows. The hosts are 209 m apart, so the round trip takes 1.4 μs; 2 μs is enough for hosts up to about 300 m apart. With the default value of 0 s, the block ack arrives too late, and the sender must contend for the channel again after each block ack.
+
 Results
 -------
 
@@ -215,10 +224,10 @@ Here are the results from the simulations:
 
 In our setup, the throughput is the lowest when packets are not fragmented
 (``DCFnofrag`` line), because very few packets are received correctly.
-Throughput improves considerably (by a factor of 20) when fragmentation
+Throughput improves considerably (by a factor of about 28) when fragmentation
 is turned on (``DCFfrag`` line). The use of TXOPs (``HCFfrag`` line) again brings
-a 2.5-fold increase in throughput by eliminating contention periods.
-The use of block ACKs (``HCFfragblockack`` line) brings a further, smaller improvement.
+more than a two-fold increase in throughput by eliminating contention periods.
+The use of block ACKs (``HCFfragblockack`` line) brings another 1.5-fold increase.
 
 Further Analysis
 ~~~~~~~~~~~~~~~~
