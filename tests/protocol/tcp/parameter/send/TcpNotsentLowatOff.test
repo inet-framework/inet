@@ -6,7 +6,7 @@ The claim (Tcp.ned): "-1B: off".
 
 The classes: off (-1B, the default), mark (0B and more), and socket-override: a
 TCP_NOTSENT_LOWAT of the socket takes the place of the parameter. The code: the indication
-TCP_I_SEND_MSG when the unsent bytes fall to the mark (TcpConnection::sendData()), and the
+TCP_I_SEND_MSG when the unsent bytes fall below half the mark (TcpConnection::sendSegment()), and the
 socket option in initConnection(). This test separates "off" from "mark".
 
 Host under test: host1, whose application writes 100000 bytes after the handshake.

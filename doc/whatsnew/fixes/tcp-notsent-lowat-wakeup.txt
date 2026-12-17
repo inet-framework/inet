@@ -1,0 +1,3 @@
+TCP_NOTSENT_LOWAT wakes the writer when twice the unsent bytes are below the mark, as Linux
+
+A writer that waited for TCP_NOTSENT_LOWAT was woken as soon as the unsent bytes were at or below the mark, also at once when the socket option raised the mark. Linux wakes the writer only when twice the unsent bytes are below the mark. Now the model does the same. Simulations that use TCP_NOTSENT_LOWAT change in the times of their writes.
