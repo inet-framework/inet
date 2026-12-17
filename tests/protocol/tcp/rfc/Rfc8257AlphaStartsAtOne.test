@@ -1,0 +1,67 @@
+%description:
+
+RFC 8257 -- DCTCP starts alpha, the estimate of the fraction of marked bytes, at 1.
+
+RFC 8257 section 3.3: "The current estimate is stored in a new TCP state variable,
+DCTCP.Alpha, which is initialized to 1 and SHOULD be updated as follows: DCTCP.Alpha =
+DCTCP.Alpha * (1 - g) + g * M" (rfc8257.txt:345-350); the update comes at the end of each
+window of data (steps 4 to 6, rfc8257.txt:403-414). Linux starts at DCTCP_MAX_ALPHA, which is
+1 (tcp_dctcp.c:47, 75, 100). A start at 1 makes a new DCTCP flow cut its window by about one
+half at the first ECE, until the estimate has learned the real fraction.
+
+Host A (host1, DcTcp with the gain g = 1/16 of DcTcp.ned, tcpEcnMode "rfc3168") sends 100000
+bytes to host B (host2, which answers ECN, the default "passive"); no segment is marked. The
+first window of data ends at the first ACK of data (DCTCP.WindowEnd starts at SND.UNA,
+rfc8257.txt:368-370), with M = 0.
+
+Observation: host B answers with an ECN-setup SYN-ACK (ECE and not CWR, rfc3168.txt:801-802,
+825-826), so the connection uses ECN and host A runs DCTCP; the fraction M of the first window
+(the signal load) is 0; and alpha at its end (the signal calcLoad) is 1 * (1 - 1/16) + 1/16 * 0
+= 0.9375. A start at 0 gives 0.
+
+DcTcp starts alpha at 1: the state variable dctcpAlpha is initialized to 1
+(DcTcpFamilyState.msg:26).
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc8257AlphaStartsAtOne")
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertPacket("tcp.eceBit == true && tcp.cwrBit == false")
+                  .describe("the ECN-setup SYN-ACK of host B at host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("load")
+                  .first()
+                  .assertValue(0)
+                  .describe("the fraction of the marked bytes of the first window: 0")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("calcLoad")
+                  .first()
+                  .assertValueBetween(0.93749, 0.93751)
+                  .describe("alpha at the end of the first window: 1 * (1 - g) + g * 0 = 0.9375")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc8257AlphaStartsAtOne compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "DcTcp"
+*.host1.tcp.tcpEcnMode = "rfc3168"
+*.host1.app[0].sendBytes = 100000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8257AlphaStartsAtOne: PASS

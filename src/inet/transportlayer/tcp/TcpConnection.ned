@@ -56,8 +56,8 @@ simple TcpConnection extends SimpleModule {
         @signal[rto];    // Will record retransmission timeout
         @signal[numRtos];    // Will record total number of RTOs
 
-        @signal[load];   // Will record load (currently only with DcTcp)
-        @signal[calcLoad];    // Will record calcLoad (currently only with DcTcp)
+        @signal[load];   // DcTcp: M, the fraction of the bytes acknowledged in the observation window that just ended that were marked (RFC 8257 section 3.3, step 5), at the end of each window, before calcLoad
+        @signal[calcLoad];    // DcTcp: DCTCP.Alpha after its update at the end of each observation window (RFC 8257 section 3.3, step 6), after load
         @signal[markingProb];   // Will record marking probability (currently only with DcTcp)
 
         @statistic[state](record=vector; interpolationmode=sample-hold);
