@@ -426,7 +426,7 @@ void TcpConnection::process_CLOSE(TcpEventCode& event, TcpCommand *tcpCommand, c
         case TCP_S_ESTABLISHED:
         case TCP_S_CLOSE_WAIT:
             //
-            // SYN_RCVD processing (ESTABLISHED and CLOSE_WAIT are similar):
+            // SYN_RCVD processing (CLOSE_WAIT is similar; ESTABLISHED, see below):
             //"
             // If no SENDs have been issued and there is no pending data to send,
             // then form a FIN segment and send it, and enter FIN-WAIT-1 state;
@@ -451,7 +451,13 @@ void TcpConnection::process_CLOSE(TcpEventCode& event, TcpCommand *tcpCommand, c
             else {
                 EV_DETAIL << "SEND of " << (sendQueue->getBufferEndSeq() - state->snd_max)
                           << " bytes pending, deferring sending of FIN\n";
-                event = TCP_E_IGNORE;
+                // RFC 9293 section 3.10.4, CLOSE in ESTABLISHED: "Queue this until all
+                // preceding SENDs have been segmentized, then form a FIN segment and send
+                // it. In any case, enter FIN-WAIT-1 state." (as Linux tcp_close_state()).
+                // SYN-RECEIVED and CLOSE-WAIT queue the CLOSE itself: the state follows
+                // when the FIN goes (processSegment1stThru8th()).
+                if (fsm.getState() != TCP_S_ESTABLISHED)
+                    event = TCP_E_IGNORE;
             }
             state->send_fin = true;
             state->snd_fin_seq = sendQueue->getBufferEndSeq();
