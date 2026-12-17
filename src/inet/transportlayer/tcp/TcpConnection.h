@@ -600,6 +600,11 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t selectRcvWnd();
 
+    /** Utility: whether windowShrinkAllowed may move the right edge back now: only with a
+     *  non-zero receive window scale in effect, as Linux with tcp_shrink_window=1.
+     */
+    virtual bool isWindowShrinkInEffect() const;
+
     /** Utility: update receive window (rcv_wnd), and calculate scaled value if window scaling enabled.
      *  Returns the (scaled) receive window size.
      */

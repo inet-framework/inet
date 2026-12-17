@@ -3796,13 +3796,21 @@ void TcpConnection::updateRcvQueueVars()
 //    tcpEV << "receiveQ: receiveQLength=" << receiveQueue->getQueueLength() << " maxRcvBuffer=" << state->maxRcvBuffer << " usedRcvBuffer=" << state->usedRcvBuffer << " freeRcvBuffer=" << state->freeRcvBuffer << "\n";
 }
 
+bool TcpConnection::isWindowShrinkInEffect() const
+{
+    // windowShrinkAllowed, as Linux with tcp_shrink_window=1: the window shrinks only when
+    // a non-zero receive window scale is in effect (ip-sysctl.rst:1213-1216)
+    return state->windowShrinkAllowed && state->ws_enabled && state->rcv_wnd_scale > 0;
+}
+
 uint32_t TcpConnection::selectRcvWnd()
 {
     // windowShrinkAllowed, as Linux with tcp_shrink_window=1 (__tcp_select_window()): the
     // offer is the free buffer at the payload ratio, rounded down to the window scale;
     // zero when it falls under 1/16 of the buffer (or under one MSS or one scale unit)
     // while less than half the buffer is free; and at most rcv_ssthresh, aligned up.
-    if (state->windowShrinkAllowed) {
+    // Linux shrinks only when a non-zero window scale is in effect (tcp_output.c:3340-3344)
+    if (isWindowShrinkInEffect()) {
         uint32_t rcvbuf = state->rcvBufferSize > 0 ? state->rcvBufferSize : state->maxRcvBuffer;
         uint64_t freeSpace = rcvBufOccupancy < rcvbuf ? (((uint64_t)rcvbuf - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
         uint64_t fullSpace = ((uint64_t)rcvbuf * rcvScalingRatio) >> 8;
@@ -3834,16 +3842,17 @@ uint32_t TcpConnection::selectRcvWnd()
     }
 
     // a buffer that SO_RCVBUF locked does not grow, so the offer may promise only its
-    // free space, charged at the truesize of the Linux skbs (tcp_space()), and so does
-    // windowAutoTuning, as Linux; each with the receiver SWS avoidance of Linux
+    // free space, charged at the truesize of the Linux skbs (tcp_space()), and so do
+    // windowAutoTuning, as Linux, and windowShrinkAllowed without a window scale, which
+    // does not shrink; each with the receiver SWS avoidance of Linux
     // __tcp_select_window() (tcp_output.c:3348-3399): zero
     // when less than half the full space is free and less than one MSS of the peer or
     // 1/16 of the buffer; without a window scale, the window still open when it is
     // within one MSS of the free space, else the free space rounded down to the MSS, so
     // the right edge moves by whole segments (RFC 9293 MUST-39, rfc9293.txt:2274-2276)
-    if ((state->rcvbufLocked || state->rcv_ssthresh > 0) && state->rcvBufferSize > 0) {
-        int64_t freeSpace = rcvBufOccupancy < state->rcvBufferSize ? (((uint64_t)state->rcvBufferSize - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
-        int64_t allowedSpace = ((uint64_t)state->rcvBufferSize * rcvScalingRatio) >> 8;
+    if (((state->rcvbufLocked || state->rcv_ssthresh > 0) && state->rcvBufferSize > 0) || state->windowShrinkAllowed) {
+        int64_t freeSpace = rcvBufOccupancy < bufferSize ? (((uint64_t)bufferSize - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
+        int64_t allowedSpace = ((uint64_t)bufferSize * rcvScalingRatio) >> 8;
         int64_t fullSpace = std::min<int64_t>(state->rcv_ssthresh > 0 ? state->window_clamp : state->maxRcvBuffer, allowedSpace);
         int64_t mss = std::min<int64_t>(rcvMssEstimate, fullSpace);
         int64_t scaleUnit = (state->ws_enabled && state->rcv_wnd_scale) ? (1 << state->rcv_wnd_scale) : 1;
@@ -3914,7 +3923,7 @@ uint16_t TcpConnection::updateRcvWnd()
 
     // windowShrinkAllowed: the right edge may move back; rcv_mwnd_seq keeps the largest
     // edge that the receiver offered
-    if (state->windowShrinkAllowed) {
+    if (isWindowShrinkInEffect()) {
         state->rcv_adv = state->rcv_nxt + win;
         emit(rcvAdvSignal, state->rcv_adv);
         if (seqGreater(state->rcv_adv, state->rcv_mwnd_seq))
