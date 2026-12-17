@@ -957,6 +957,35 @@ The second session (from 2026-12-09) works on another machine, with other places
     `fa5dd5dc14` (50), `f538bf3f77` (51) and the plan commit `72251ab51d`; `git range-diff` shows
     each equal to the approved commit. Group 3 used about 2.0 M tokens. Next: group 4 waits for the
     choice of the user.
+  - Group 4, the handshake and Fast Open: the user chose it on 2026-12-17 ("yes"; about 1.8 M tokens
+    estimated). Items 26, 34, 35, 36, 44, 45 and 46. One agent makes the preview and a series with
+    one commit for each item, because the items share `TcpConnectionUtil.cc` and
+    `TcpConnectionRcvSegment.cc` (brief `s9d-agent-brief.md`, `runs/s9-d`); items 34, 44, 45 and 46
+    go against a Linux behavior, so the packetdrill wrappers run in the image of the CI before
+    gate A, and LinuxTcp may need parameters (D4). The preview (`runs/s9-d/report.md`): the 21
+    failing tests of the group pass, five other tests accept the repaired behavior (among them two
+    VLAN runtime tests whose host now gets 52 frames, not 53, because a repeated SYN gets the plain
+    ACK); items 44, 45 and 46 broke four packetdrill scripts of Linux, and three LinuxTcp
+    parameters restore them; item 36 moves 4 fingerprint runs and 6 statistical tests (a SYN timer
+    of the client fires before the SYN-ACK arrives). The user accepted the seven recommendations
+    of the preview (R17). Candidates of group 4 without a test: the immediate ACK of a crossing
+    SYN-ACK goes only with SACK and D-SACK (RFC 9293 and Linux always send it); the ACE value of the
+    plain ACK of an AccECN server in SYN-RECEIVED is not checked against RFC 9768; line anchors in
+    `doc/project/evidence/model/tcp/notes.md` and `results.md` differ from their text. Two
+    black-box rounds checked the 22 new and changed tests (packets `s9dr-01`, `s9dr-02`,
+    `s9dr2-01`): the MSS tests of `mssOptionFollowsPathMtu` report an MTU of 800, because Linux
+    keeps no path MTU below 552; the D-SACK tests observe SACK-Permitted; the Linux test of
+    `synAckTsecrCheck` checks the SYN that follows the RST; the last two changes (a title and a
+    copied assertion of the black-hole tests) were made as the reviewer gave them. The user
+    approved the design and the diff (gate A) on 2026-12-17 ("Yes").
+  - Landing of group 4 (prepared on 2026-12-17, brief `s9d-landing-brief.md`, `runs/s9-land4`): on
+    origin/master, the record of group 3; a commit `tests: comment:` (README counts false before
+    the group); one commit for each item in the order 26, 34, 35, 36 (two commits: the AccECN
+    preparation without a change of results, then the default, which records the 4 fingerprint
+    runs and pins the 6 statistical tests of a commit of the repository `statistics`), 44, 45 and
+    46 (with the three LinuxTcp parameters), each with its tests and release note; the seven
+    commits of failing tests of the group join their repairs. Then this record. The 23 commits of
+    failing tests of the other groups stay on the branch for their repairs.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1505,6 +1534,25 @@ Settled by the user on 2026-12-09:
   7. A text that a repair makes false is corrected in the commit that makes it false: the 16
      HyStart tests that name `processRttSample()` for the low-window check, the numbers of
      `TcpCubicCOther`, and the name `update()` in the catalog (the function is `cubicUpdate()`).
+- **R17 The design of group 4 of S9** (2026-12-17, "Yes"): seven recommendations from the preview
+  of the handshake and Fast Open repairs (`runs/s9-d/report.md` of the evidence folder).
+  1. Item 26: the NOPs before SACK-Permitted and before a timestamp come from what the segment
+     carries, also in the mirror case (a timestamp without SACK-Permitted).
+  2. Item 34: no new parameter; LinuxTcp keeps the SYN without PSH through
+     `pushSegmentsOnWriteBoundary`.
+  3. Item 35: no LinuxTcp parameter; LinuxTcp has the black-hole detection off, as Linux by
+     default.
+  4. Item 36: a server in AccECN mode still sends the SYN-ACK again for a repeated SYN (RFC 9768,
+     SHOULD); a repeated SYN without ECN records "no ECT" on the plain-ACK path too (MUST); item 36
+     lands in two commits, the AccECN preparation without a change of results, then the new
+     default, which records the 4 fingerprint runs and 6 statistical tests again.
+  5. Items 44, 45 and 46: the parameters `dsackForRepeatedSyn`, `synAckTsecrCheck` and
+     `mssOptionFollowsPathMtu` of Tcp (default false, the RFC; LinuxTcp true, as Linux), each with
+     two tests, at the end of the Tcp parameter list (a place by meaning would move 399 line
+     citations in 252 files).
+  6. Item 44: the immediate ACK of a crossing SYN-ACK still goes only with SACK and D-SACK; RFC
+     9293 and Linux always send it, a candidate.
+  7. A first commit corrects the README counts that were false on the tip.
 
 No decision is open.
 
