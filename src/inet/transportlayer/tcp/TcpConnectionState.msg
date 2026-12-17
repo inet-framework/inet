@@ -185,6 +185,7 @@ struct TcpStateVariables
     bool dropSynData = false;       // the data of a SYN that Fast Open does not accept is dropped (dropSynData parameter)
     bool resendSynAckForRepeatedSyn = false; // a SYN that arrives again in SYN_RCVD of a passive open gets the SYN-ACK again, as Linux, not a plain ACK (resendSynAckForRepeatedSyn parameter)
     bool dsackForRepeatedSyn = false; // the ACK of a SYN-ACK that completes a simultaneous open reports its SYN by a D-SACK block, as Linux (dsackForRepeatedSyn parameter)
+    bool mssOptionFollowsPathMtu = false; // an ICMP error in SYN_SENT that lowers the MSS lowers the MSS option of the next SYN too, as Linux (mssOptionFollowsPathMtu parameter)
     bool cwndLimitedSlowStart = false; // the slow start of Rfc5681CongestionControl, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it (cwndLimitedSlowStart parameter)
     bool cwndLimitedCongestionAvoidance = false; // the congestion avoidance of Rfc5681CongestionControl, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it (cwndLimitedCongestionAvoidance parameter)
     uint32_t rcvRttUs = 0;          // the receive RTT of Linux, in microseconds times 8 (rcv_rtt_est.rtt_us of tcp_rcv_rtt_update()); 0: no sample yet

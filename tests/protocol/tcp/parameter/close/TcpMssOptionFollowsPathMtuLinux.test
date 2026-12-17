@@ -1,0 +1,87 @@
+%description:
+
+Tcp.mssOptionFollowsPathMtu:linux -- after a Fragmentation Needed in SYN_SENT, the next SYN announces the MSS of the reported MTU, 760.
+
+The claim (Tcp.ned): "with pmtudEnabled, an ICMP error in SYN_SENT that lowers the MSS lowers the
+MSS option of the next SYN too, as Linux (tcp_advertise_mss(), the advmss of the route); true
+departs from RFC 1191 section 6.4 and RFC 8201 section 5.4: "PMTU Discovery does not affect the
+value sent in the TCP MSS option"; false: the MSS option keeps its value".
+
+The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
+TcpConnection::retransmitSynAfterMtuReduction() lowers the MSS option of the next SYN to the MSS of
+the reported MTU, with true. This test separates "linux" from "rfc".
+
+Host under test: host1, which opens a connection to host2 through the router at 0.1 s with Fast Open
+without a cookie (fastopenClientNoCookieRequired), so that its SYN carries the 1000 bytes that it
+writes. The link of the router to host2 has an MTU of 800 bytes, as in the packetdrill script
+fastopen/client/syn-data-icmp-unreach-frag-needed, so the router drops the SYN, which carries DF and
+more than 760 bytes of data, and answers it with an ICMP Fragmentation Needed for an MTU of 800
+(pmtudEnabled, the default). host1 lowers its send MSS to 760 bytes and sends a bare SYN at once, as
+Linux tcp_simple_retransmit() (kernel commit c31b70c9968f); the MSS that host1 announces is 1460,
+that of IPv4 for an MTU of 1500 bytes (mss = -1). Observation: level 1, the bare SYN that host1
+sends after the error announces the MSS of the reported MTU, 800 less 40 bytes of headers, 760, as
+Linux does: tcp_v4_mtu_reduced() syncs the MSS to the MTU of the route (tcp_ipv4.c:386-393), whose
+advmss the MSS option of the next SYN takes (tcp_advertise_mss(), tcp_output.c:145-159; the
+packetdrill script, `> S 0:0(0) <mss 760,...>` after an MTU of 800). The MTU of 800 lies above the
+floor of 552 bytes below which Linux caches no path MTU (min_pmtu, ip-sysctl.rst:56-58), so Linux
+takes it as reported. The MSS of 1460 fails.
+
+%# parameter: Tcp.mssOptionFollowsPathMtu
+%# class: linux
+%# value: true
+%# key: *.host1.tcp.mssOptionFollowsPathMtu
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpMutations.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The data of a TCP segment at the TCP module, in octets: the segment less its header.
+static int64_t segmentDataLength(const Packet *packet)
+{
+    return packet->getByteLength() - B(tcpHeaderOf(packet)->getHeaderLength()).get();
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpMssOptionFollowsPathMtuLinux")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 1000); })
+                 .describe("host1 opens a connection to host2 with Fast Open, and writes 1000 bytes"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 1460 && segmentDataLength(context.event.packet) > 760; })
+                  .describe("the SYN of host1, with more than 760 bytes of data and the MSS option 1460")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 760 && segmentDataLength(context.event.packet) == 0; })
+                  .describe("the bare SYN of host1 after the error: the MSS option 760")
+                  .within(0.1));
+}
+
+%activity:
+EV << "TcpMssOptionFollowsPathMtuLinux compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.mssOptionFollowsPathMtu = true    # the parameter under test
+network = inet.protocoltest.TapRouterNetwork
+*.router.eth[1].mac.mtu = 800B
+*.host1.tcp.fastopenClientEnabled = true
+*.host1.tcp.fastopenClientNoCookieRequired = true
+*.host1.numApps = 2
+*.host1.app[*].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpMssOptionFollowsPathMtuLinux: PASS

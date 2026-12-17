@@ -386,6 +386,8 @@ Run on 2026-10-29, worktree `inet-tcp-parameter-tests`, debug mode. The host und
 | `Tcp.dsackForRepeatedSyn:linux` | `true` | LinuxTcp | that ACK reports the SYN by a D-SACK block, as Linux | NED; code: the same | W | P, K | [TcpDsackForRepeatedSynLinux](../../../../../tests/protocol/tcp/parameter/close/TcpDsackForRepeatedSynLinux.test) | PASS |
 | `Tcp.synAckTsecrCheck:rfc` | `false` | — | in SYN_SENT, a SYN-ACK whose TSecr this side did not send enters ESTABLISHED | NED; code: `TcpConnection::processSegmentInSynSent()` | W, A | P, T, K | [TcpSynAckTsecrCheckRfc](../../../../../tests/protocol/tcp/parameter/close/TcpSynAckTsecrCheckRfc.test) | PASS |
 | `Tcp.synAckTsecrCheck:linux` | `true` | LinuxTcp | such a SYN-ACK gets an RST, and the connection stays in SYN_SENT, as Linux | NED; code: the same | W, A | P, T, K | [TcpSynAckTsecrCheckLinux](../../../../../tests/protocol/tcp/parameter/close/TcpSynAckTsecrCheckLinux.test) | PASS |
+| `Tcp.mssOptionFollowsPathMtu:rfc` | `false` | — | after a Fragmentation Needed in SYN_SENT, the next SYN announces the same MSS | NED; code: `TcpConnection::retransmitSynAfterMtuReduction()` | W | R, K | [TcpMssOptionFollowsPathMtuRfc](../../../../../tests/protocol/tcp/parameter/close/TcpMssOptionFollowsPathMtuRfc.test) | PASS |
+| `Tcp.mssOptionFollowsPathMtu:linux` | `true` | LinuxTcp | the next SYN announces the MSS of the reported MTU, as Linux | NED; code: the same | W | R, K | [TcpMssOptionFollowsPathMtuLinux](../../../../../tests/protocol/tcp/parameter/close/TcpMssOptionFollowsPathMtuLinux.test) | PASS |
 
 ### ecn — ECN and AccECN
 

@@ -1146,6 +1146,7 @@ void TcpConnection::configureStateVariables()
     state->dropSynData = tcpMain->par("dropSynData");
     state->resendSynAckForRepeatedSyn = tcpMain->par("resendSynAckForRepeatedSyn");
     state->dsackForRepeatedSyn = tcpMain->par("dsackForRepeatedSyn");
+    state->mssOptionFollowsPathMtu = tcpMain->par("mssOptionFollowsPathMtu");
     state->cwndLimitedSlowStart = tcpMain->par("cwndLimitedSlowStart");
     state->cwndLimitedCongestionAvoidance = tcpMain->par("cwndLimitedCongestionAvoidance");
     state->linuxZeroWindowProbe = !strcmp(tcpMain->par("zeroWindowProbe").stringValue(), "linux");
@@ -3047,12 +3048,14 @@ uint32_t TcpConnection::mssToMtu(uint32_t mss) const
 
 void TcpConnection::retransmitSynAfterMtuReduction(uint32_t newMss)
 {
-    // in SYN_SENT, as Linux tcp_v4_mtu_reduced() and tcp_v6_mtu_reduced(): the MSS option
-    // of the next SYN falls too (advmss of the route). The error shows that a router
-    // dropped the SYN, but only a SYN with data goes again at once, as a bare SYN
-    // (tcp_simple_retransmit(), kernel commit c31b70c9968f); a SYN without data is not
-    // larger than the new MSS, and it waits for its timer
-    if (newMss < state->advertisedMss)
+    // in SYN_SENT, as Linux tcp_v4_mtu_reduced() and tcp_v6_mtu_reduced(): the error shows
+    // that a router dropped the SYN, but only a SYN with data goes again at once, as a bare
+    // SYN (tcp_simple_retransmit(), kernel commit c31b70c9968f); a SYN without data is not
+    // larger than the new MSS, and it waits for its timer. The MSS option of the next SYN
+    // keeps its value: "PMTU Discovery does not affect the value sent in the TCP MSS option"
+    // (RFC 1191 section 6.4, rfc1191.txt:771-773; RFC 8201 section 5.4, rfc8201.txt:654-656);
+    // mssOptionFollowsPathMtu lowers it, as Linux (advmss of the route, tcp_advertise_mss())
+    if (state->mssOptionFollowsPathMtu && newMss < state->advertisedMss)
         state->advertisedMss = newMss;
     if (seqGreater(state->snd_max, state->iss + 1)) {
         EV_DETAIL << "The SYN carried data: retransmitting a bare SYN at once\n";

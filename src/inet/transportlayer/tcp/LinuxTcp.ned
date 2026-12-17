@@ -101,4 +101,6 @@ simple LinuxTcp extends Tcp
         dsackForRepeatedSyn = default(true);
         // a SYN-ACK whose TSecr this side did not send: tcp_rcv_synsent_state_process() answers it with an RST (PAWSACTIVEREJECTED)
         synAckTsecrCheck = default(true);
+        // an ICMP error in SYN_SENT: tcp_v4_mtu_reduced() lowers the advmss of the route, which the MSS option of the next SYN takes
+        mssOptionFollowsPathMtu = default(true);
 }

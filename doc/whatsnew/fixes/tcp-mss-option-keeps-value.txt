@@ -1,0 +1,3 @@
+An ICMP error in SYN-SENT does not lower the MSS option of the next SYN
+
+An ICMP Fragmentation Needed or an ICMPv6 Packet Too Big in SYN-SENT lowered the MSS option of the next SYN to the MSS of the reported MTU, as Linux does. RFC 1191 and RFC 8201 say that path MTU discovery does not change the MSS option, which the other end uses for its own path. Now the error lowers only the segments that this side sends, and the MSS option keeps its value. The new parameter mssOptionFollowsPathMtu, true in LinuxTcp, keeps the behavior of Linux. Simulations with path MTU discovery and an ICMP error before the SYN-ACK change in the options of the repeated SYN.
