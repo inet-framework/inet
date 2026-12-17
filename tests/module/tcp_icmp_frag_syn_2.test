@@ -1,10 +1,13 @@
 %description:
 Tests an ICMP fragmentation-needed error for a SYN without data in SYN_SENT
 (pmtudEnabled). The path answers the SYN (A001) with the error for an MTU of
-800, and the client lowers its MSS to 760. It does not retransmit at once: a
-SYN without data is not larger than the new MSS, so it waits for its timer, as
-Linux does. The SYN of the timer (A002, t=3 s) announces an MSS of 760, and the
-data later goes in segments of 760 bytes.
+800, and the client lowers its send MSS to 760. It does not retransmit at
+once: a SYN without data is not larger than the new MSS, so it waits for its
+timer, as Linux does. The SYN of the timer (A002, t=3 s) still announces an
+MSS of 1460, because PMTU discovery does not affect the value sent in the MSS
+option (RFC 1191), where Linux announces 760, as LinuxTcp does by
+mssOptionFollowsPathMtu (Tcp.ned:615). The data later goes in segments of 760
+bytes.
 
 %inifile: omnetpp.ini
 [General]
@@ -38,13 +41,15 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# A002 announces MaxSegSize(760), the MSS of the reported MTU (800 - 40), as Linux caps the announced MSS by the
-%# MSS of the route. RFC 1191 differs: "PMTU Discovery does not affect the value sent in the TCP MSS option"
-%# (rfc1191.txt:771-772); this conflict waits for step S6 of plan/pending/tcp-test-repairs.md. A004 shows the
-%# lowered send MSS: 760 bytes of the 1000. A001 and A002 follow each other, so no SYN goes between them.
+%# A002 announces MaxSegSize(1460), the value of A001: "PMTU Discovery does not affect the value sent in the TCP MSS
+%# option, because that value is used by the other end of the connection, which may be using an unrelated PMTU value"
+%# (rfc1191.txt:771-773). Linux announces 760, the MSS of the reported MTU (800 - 40), because it caps the announced
+%# MSS by the MSS of the route (tcp_advertise_mss(), tcp_output.c:145-159); pmtudEnabled is a default (Tcp.ned:578),
+%# so the RFC decides. A004 shows the lowered send MSS: 760 bytes of the 1000. A001 and A002 follow each other, so no
+%# SYN goes between them.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
-[3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(760)
+[3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1460)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [3.003 B001] A.1000 < B.2000: A S 750500:750500(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)

@@ -399,9 +399,9 @@ import inet.transportlayer.contract.ITcp;
 //  - RFC 8201 - Path MTU Discovery for IP version 6 (obsoletes RFC 1981)
 //    On by default (`pmtudEnabled`), as RFC 9293 section 3.7.2 strongly
 //    recommends: TCP sets DF in each IPv4 segment, and an ICMPv4 Fragmentation
-//    Needed or an ICMPv6 Packet Too Big lowers the MSS and sends the segment
-//    again. In SYN_SENT the error lowers the MSS of the next SYN. After
-//    `pmtudTimeout` the original MSS comes back, to probe for a larger path MTU.
+//    Needed or an ICMPv6 Packet Too Big lowers the MSS and sends the segment again;
+//    the MSS option keeps its value (Linux, by parameter: `mssOptionFollowsPathMtu`).
+//    After `pmtudTimeout` the original MSS comes back, to probe for a larger path MTU.
 //
 //  - RFC 4821 - Packetization Layer Path MTU Discovery
 //    By parameter (`mtuProbing = 2`, off by default as in Linux): a search between
@@ -612,6 +612,7 @@ simple Tcp extends SimpleModule like ITcp
         bool tsRecentAfterAckCheck = default(false); // false: TS.Recent takes the TSval of each acceptable segment before its ACK is processed (RFC 7323 section 5.3, R3); true: not from a segment whose ACK fails the check, an ACK of data that was not sent or, with rfc5961AckCheck, an ACK below SND.UNA - MAX.SND.WND, as Linux, which updates TS.Recent only after the ACK passes its check (tcp_replace_ts_recent() in tcp_ack()); true departs from R3, which RFC 7323 section 5.3 says MUST be performed on all incoming segments, before the ACK test
         bool dsackForRepeatedSyn = default(false); // with dsackEnabled, the immediate ACK of a SYN-ACK that completes a simultaneous open reports the SYN that it repeats by a D-SACK block, as Linux (tcp_data_queue()); true departs from RFC 2883 section 4, whose D-SACK block reports only "a duplicate contiguous sequence of data", and a SYN is no data; false: that ACK has no D-SACK block
         bool synAckTsecrCheck = default(false); // true: in SYN_SENT, a SYN-ACK whose TSecr is not a timestamp that this connection sent since its first SYN gets an RST <SEQ=SEG.ACK><CTL=RST>, and the connection stays in SYN_SENT, as Linux (tcp_rcv_synsent_state_process(), PAWSACTIVEREJECTED); true departs from RFC 9293 section 3.10.7.3, which enters ESTABLISHED at an acceptable SYN-ACK, and RFC 7323 checks no TSecr of a SYN-ACK; false: an acceptable SYN-ACK enters ESTABLISHED whatever its TSecr
+        bool mssOptionFollowsPathMtu = default(false); // with pmtudEnabled, an ICMP error in SYN_SENT that lowers the MSS lowers the MSS option of the next SYN too, as Linux (tcp_advertise_mss(), the advmss of the route); true departs from RFC 1191 section 6.4 and RFC 8201 section 5.4: "PMTU Discovery does not affect the value sent in the TCP MSS option"; false: the MSS option keeps its value
 
         @display("i=block/wheelbarrow");
         @signal[tcpConnectionAdded];

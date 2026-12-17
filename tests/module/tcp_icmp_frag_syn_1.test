@@ -2,12 +2,15 @@
 Tests an ICMP fragmentation-needed error for a Fast Open SYN with data in
 SYN_SENT (pmtudEnabled), as the Linux script
 fastopen/client/syn-data-icmp-unreach-frag-needed. The client sends 700 bytes
-on its SYN (A001), and the path answers it with the error for an MTU of 800.
-The client lowers its MSS to 760 and retransmits at once a bare SYN (A002),
-without the data, whose MSS option announces 760, as Linux
-tcp_simple_retransmit() since kernel commit c31b70c9968f. After the SYN-ACK,
-the data goes in its own segment (A003). The client writes 2000 bytes more at
-t=1, and they go in segments of 760 bytes.
+on its SYN (A001), all the data that it has queued, so the SYN carries PSH
+(RFC 9293 MUST-61). The path answers it with the error for an MTU of 800. The
+client lowers its send MSS to 760 and retransmits at once a bare SYN (A002),
+without the data, as Linux tcp_simple_retransmit() since kernel commit
+c31b70c9968f. The MSS option of A002 still announces 1460, because PMTU
+discovery does not affect the value sent in the MSS option (RFC 1191), where
+Linux announces 760, as LinuxTcp does by mssOptionFollowsPathMtu
+(Tcp.ned:615). After the SYN-ACK, the data goes in its own segment (A003). The
+client writes 2000 bytes more at t=1, and they go in segments of 760 bytes.
 
 %inifile: omnetpp.ini
 [General]
@@ -46,13 +49,17 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# A001 carries the 700 bytes of the first write; the error for the MTU of 800 lowers the MSS to 800 - 40 = 760 at once
+%# A001 carries the 700 bytes of the first write, all the data queued at t=0, so it has PSH: a TCP "MUST set the PSH
+%# bit in the last buffered segment (i.e., when there is no more queued data to be sent)" (MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, on by default, Tcp.ned:523). Linux sends the SYN with data without
+%# PSH (tcp_output.c:4229, 4365); for a default the RFC decides. The error for the MTU of 800 lowers the send MSS to 800 - 40 = 760 at once
 %# (tcp_v4_err(), tcp_ipv4.c:585-587; tcp_v4_mtu_reduced(), tcp_ipv4.c:390-393, tcp_output.c:2004), and as the SYN
 %# carried data, the client sends the SYN again at once, without the data (tcp_simple_retransmit(),
 %# tcp_input.c:3151-3152, 3174; the Linux script, syn-data-icmp-unreach-frag-needed.pkt:28-31 of inet-gpl). A002
-%# announces MaxSegSize(760), the MSS of the route, as Linux (tcp_advertise_mss(), tcp_output.c:145-159). RFC 1191
-%# differs: "PMTU Discovery does not affect the value sent in the TCP MSS option" (rfc1191.txt:771-772); this conflict
-%# waits for step S6 of plan/pending/tcp-test-repairs.md.
+%# announces MaxSegSize(1460), the value of A001: "PMTU Discovery does not affect the value sent in the TCP MSS
+%# option, because that value is used by the other end of the connection, which may be using an unrelated PMTU value"
+%# (rfc1191.txt:771-773). Linux announces 760, the MSS of the route (tcp_advertise_mss(), tcp_output.c:145-159);
+%# pmtudEnabled is a default (Tcp.ned:578), so the RFC decides.
 %#
 %# After the handshake, the server acknowledges the 700 bytes of A003 after its delayed-ACK time of 200 ms
 %# (delayedAckTimeout of Tcp.ned; MUST-40, rfc9293.txt:2327-2328): they are less than its SMSS of 760 and less than
@@ -65,9 +72,8 @@ while($sor = <FILE>)
 %# SHLD-19 asks for an ACK at each second one; after B003, A005 carries 760 bytes, and the last 480 bytes wait for its
 %# ACK and go with PSH.
 %contains: postrun-command(1).out
-%# A001 carries all the queued data, so it has PSH: a TCP "MUST set the PSH bit in the last buffered segment" (MUST-61, rfc9293.txt:2486-2490)
 [0.001 A001] A.1000 > B.2000: P S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
-[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(760)
+[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1460)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)

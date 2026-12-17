@@ -1,11 +1,14 @@
 %description:
 Tests an ICMPv6 Packet Too Big for a Fast Open SYN with data in SYN_SENT
 (pmtudEnabled), the IPv6 form of tcp_icmp_frag_syn_1, on an IPv6 connection.
-The error reports an MTU of 1400, so the client lowers its MSS to 1340 (1400
-less 60 bytes of headers), and it retransmits at once a bare SYN (A002) whose
-MSS option announces 1340, as Linux tcp_v6_mtu_reduced(). After the SYN-ACK,
-the data goes in its own segment (A003). The client writes 3000 bytes more at
-t=1, and they go in segments of 1340 bytes.
+The SYN (A001) carries all the queued data, 700 bytes, so it has PSH (RFC 9293
+MUST-61). The error reports an MTU of 1400, so the client lowers its send MSS
+to 1340 (1400 less 60 bytes of headers), and it retransmits at once a bare SYN
+(A002), as Linux tcp_v6_mtu_reduced(). The MSS option of A002 still announces
+1460: it is independent of the PMTU (RFC 8201 section 5.4, rfc8201.txt:654),
+where Linux announces 1340, as LinuxTcp does by mssOptionFollowsPathMtu
+(Tcp.ned:615). After the SYN-ACK, the data goes in its own segment (A003). The
+client writes 3000 bytes more at t=1, and they go in segments of 1340 bytes.
 
 %inifile: omnetpp.ini
 [General]
@@ -48,29 +51,31 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# A001 carries the 700 bytes of the first write; the Packet Too Big for the MTU of 1400 lowers the MSS to
-%# 1400 - 40 - 20 = 1340 at once (tcp_v6_err(), tcp_ipv6.c:489-492; tcp_v6_mtu_reduced(), tcp_ipv6.c:381-391;
+%# A001 carries the 700 bytes of the first write, all the data queued at t=0, so it has PSH: a TCP "MUST set the PSH
+%# bit in the last buffered segment (i.e., when there is no more queued data to be sent)" (MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, on by default, Tcp.ned:523). Linux sends the SYN with data without
+%# PSH (tcp_output.c:4229, 4365); for a default the RFC decides. The Packet Too Big for the MTU of 1400 lowers the send
+%# MSS to 1400 - 40 - 20 = 1340 at once (tcp_v6_err(), tcp_ipv6.c:489-492; tcp_v6_mtu_reduced(), tcp_ipv6.c:381-391;
 %# tcp_output.c:2004), and as the SYN carried data, the client sends the SYN again at once, without the data
 %# (tcp_simple_retransmit(), tcp_input.c:3151-3152, 3174; the Linux script,
-%# syn-data-icmp-unreach-frag-needed-with-seq-ipv6.pkt:27-32 of inet-gpl). A002 announces MaxSegSize(1340), the MSS
-%# of the route, as Linux (tcp_advertise_mss(), tcp_output.c:145-159). RFC 1981 differs: "The value sent in the TCP MSS
-%# option is independent of the PMTU" (rfc1981.txt:516); this conflict waits for step S6 of
-%# plan/pending/tcp-test-repairs.md.
+%# syn-data-icmp-unreach-frag-needed-with-seq-ipv6.pkt:27-32 of inet-gpl). A002 announces MaxSegSize(1460), the value
+%# of A001: "The value sent in the TCP MSS option is independent of the PMTU" (rfc8201.txt:654). Linux announces 1340,
+%# the MSS of the route (tcp_advertise_mss(), tcp_output.c:145-159); pmtudEnabled is a default (Tcp.ned:578), so the
+%# RFC decides.
 %#
 %# After the handshake, the server acknowledges the 700 bytes of A003 after its delayed-ACK time of 200 ms
 %# (delayedAckTimeout of Tcp.ned; MUST-40, rfc9293.txt:2327-2328): they are less than its SMSS of 1340 and less than
 %# 2 * RMSS (SHLD-19, rfc9293.txt:2328-2331). The MSS stays 1340, the MSS of the path MTU that the SYN-ACK keeps
 %# (tcp_sync_mss() at the SYN-ACK, tcp_input.c:6930; "it should not send segments that would result in packets larger
-%# than the PMTU", rfc1981.txt:493-495). At t=1, the congestion window is one segment of 1340 bytes (the initial window
+%# than the PMTU", rfc8201.txt:639-641). At t=1, the congestion window is one segment of 1340 bytes (the initial window
 %# of the scenario, rfc5681.txt:241-242) and 700 bytes for the ACK of 700 new bytes (rfc5681.txt:296-300): A004
 %# carries 1340 bytes, and the 700 bytes left of the window are no full-sized segment while A004 is unacknowledged
 %# (Nagle, rfc9293.txt:1860-1863). The server acknowledges a single full-sized segment after its delayed-ACK time too,
 %# as SHLD-19 asks for an ACK at each second one; after B003, A005 carries 1340 bytes, and the last 320 bytes wait for
 %# its ACK and go with PSH.
 %contains: postrun-command(1).out
-%# A001 carries all the queued data, so it has PSH: a TCP "MUST set the PSH bit in the last buffered segment" (MUST-61, rfc9293.txt:2486-2490)
 [0.001 A001] A.1000 > B.2000: P S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
-[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1340)
+[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1460)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
