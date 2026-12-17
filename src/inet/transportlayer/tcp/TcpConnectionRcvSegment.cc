@@ -225,17 +225,22 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                     state->accEcnReflectCodepoint = receivedEcnCodepoint(tcpSegment);
                     state->accEcnReflectAce = true;
                 }
-                if (state->resendSynAckForRepeatedSyn && fsm.getState() == TCP_S_SYN_RCVD && !state->active && !tcpHeader->getAckBit()) {
+                bool repeatedSyn = fsm.getState() == TCP_S_SYN_RCVD && !state->active && !tcpHeader->getAckBit();
+                bool synAceZero = !tcpHeader->getAeBit() && !tcpHeader->getCwrBit() && !tcpHeader->getEceBit();
+                // AccECN server (RFC 9768 section 3.1.5): after a SYN with (AE,CWR,ECE) =
+                // (0,0,0), the server "MUST NOT set ECT on any packet for the rest of the
+                // connection", also when the SYN gets the plain ACK
+                if (repeatedSyn && state->accEcnNegotiated && synAceZero)
+                    state->accEcnNoEct = true;
+                // AccECN server (RFC 9768 section 3.2.3.2.2): a second SYN "with a request
+                // for AccECN support" gets the SYN/ACK again ("SHOULD retransmit")
+                bool accEcnRepeatedRequest = state->accEcnNegotiated && tcpHeader->getAeBit() && tcpHeader->getCwrBit() && tcpHeader->getEceBit();
+                if (repeatedSyn && (state->resendSynAckForRepeatedSyn || accEcnRepeatedRequest)) {
                     EV_DETAIL << "Re-sending SYN-ACK for the retransmitted SYN\n";
                     // AccECN server (RFC 9768 section 3.1.5): the SYN-ACK feeds back the IP
-                    // ECN codepoint of the latest SYN, and after a SYN with (AE,CWR,ECE) =
-                    // (0,0,0), the server "MUST NOT set ECT on any packet for the rest of the
-                    // connection"
-                    if (state->accEcnNegotiated) {
+                    // ECN codepoint of the latest SYN
+                    if (state->accEcnNegotiated)
                         state->accEcnReflectCodepoint = receivedEcnCodepoint(tcpSegment);
-                        if (!tcpHeader->getAeBit() && !tcpHeader->getCwrBit() && !tcpHeader->getEceBit())
-                            state->accEcnNoEct = true;
-                    }
                     // it counts as a SYN-ACK retransmission (Linux increments
                     // num_retrans in inet_rtx_syn_ack())
                     state->syn_rexmit_count++;
