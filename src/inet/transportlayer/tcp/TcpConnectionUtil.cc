@@ -4072,6 +4072,10 @@ bool TcpConnection::updateWndInfo(const Ptr<const TcpHeader>& tcpHeader, bool do
         state->snd_wnd = true_window;
         if (state->snd_wnd > state->max_window)
             state->max_window = state->snd_wnd;
+        if (state->snd_wnd > 0)
+            state->zeroWindowStartTime = -1;
+        else if (state->zeroWindowStartTime < SIMTIME_ZERO)
+            state->zeroWindowStartTime = simTime();
         EV_INFO << "Updating send window from segment: new wnd=" << state->snd_wnd << "\n";
         state->snd_wl1 = tcpHeader->getSequenceNo();
         state->snd_wl2 = tcpHeader->getAckNo();

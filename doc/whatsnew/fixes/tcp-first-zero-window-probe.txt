@@ -1,0 +1,3 @@
+The first zero-window probe goes when the zero window has existed for one RTO
+
+The persist timer armed the first zero-window probe one retransmission timeout after the data began to wait, also when the window had been zero for longer. RFC 9293 section 3.8.6.1 sends the first probe when a zero window has existed for the retransmission timeout period. Now the timer counts from the time when the send window became zero. The new parameter firstProbeFromDataWait, true in LinuxTcp, keeps the timer of Linux. Simulations in which data waits behind a window that is already zero change.

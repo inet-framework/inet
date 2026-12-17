@@ -103,4 +103,6 @@ simple LinuxTcp extends Tcp
         synAckTsecrCheck = default(true);
         // an ICMP error in SYN_SENT: tcp_v4_mtu_reduced() lowers the advmss of the route, which the MSS option of the next SYN takes
         mssOptionFollowsPathMtu = default(true);
+        // data that waits for a zero window: tcp_check_probe_timer() arms the probe timer one RTO from then
+        firstProbeFromDataWait = default(true);
 }

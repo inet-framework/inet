@@ -1,10 +1,27 @@
 %description:
-Tests that the persist timer runs only while data waits for a zero window. The
-window of the server closes at t=1.4, when the client has sent all of its data,
-so the client sends no probe. The application sends 1000 bytes more at t=10:
-the zero window stops them, so the persist timer starts, and the first probe
-comes one RTO later, at t=11. The server reads at t=20, and the ACK of the next
-probe opens the window.
+Tests that the client probes a zero window only while data waits, and the time
+of its first probe. The window of the server closes at t=1.4, when the client
+has sent all of its data, so the client sends no probe. The application sends
+1000 bytes more at t=10. By then the zero window has existed for 8.6 s, longer
+than the RTO of the client (1 s), so the first probe goes at once: "The
+transmitting host SHOULD send the first zero-window probe when a zero window
+has existed for the retransmission timeout period (SHLD-29)" (RFC 9293 section
+3.8.6.1, rfc9293.txt:2189-2190). The later probes come at intervals that grow
+exponentially (SHLD-30, rfc9293.txt:2190-2191); the RFC does not give the first
+interval, so the test accepts one RTO (probes at t=11, 13, 17 and 25) and two
+RTOs (t=12, 16 and 24). The server reads at t=20, and the ACK of the next probe
+opens the window. The read lets the receiver set RCV.WND to the free buffer
+(RFC 9293 section 3.8.6.2.2, rfc9293.txt:2310-2311), so the probe byte passes
+the acceptance test (rfc9293.txt:3505-3506): the server acknowledges 2002,
+offers 1999, and the client sends the other 999 bytes. A receiver that tests
+the probe against the window that it last offered, zero, drops the byte, as
+Linux does (tcp_data_queue(), tcp_input.c:5604): the server acknowledges 2001,
+offers 2000, and the client sends the 1000 bytes. The test accepts both
+openings. The model counts the RTO from the time when the zero window began
+(startPersistTimer(), TcpAlgorithmBase.cc:804-826). Linux arms its probe timer
+for one RTO when the data waits (tcp_check_probe_timer(),
+include/net/tcp.h:1637-1640, 1653-1658), which gives the first probe at t=11,
+against SHLD-29; LinuxTcp does the same (firstProbeFromDataWait).
 
 %inifile: omnetpp.ini
 [General]
@@ -39,19 +56,51 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.205 A004] A.1000 > B.2000: A P 1001:2001(1000) ack 501 win 16384 
-[1.407 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 0 
-[11.001 A005] A.1000 > B.2000: A 2001:2002(1) ack 501 win 16384 
-[11.003 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 0 
-[13.001 A006] A.1000 > B.2000: A 2001:2002(1) ack 501 win 16384 
-[13.003 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 0 
-[17.001 A007] A.1000 > B.2000: A 2001:2002(1) ack 501 win 16384 
-[17.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 0 
-[25.001 A008] A.1000 > B.2000: A 2001:2002(1) ack 501 win 16384 
-[25.003 B007] A.1000 < B.2000: A 501:501(0) ack 2001 win 2000 
-[25.005 A009] A.1000 > B.2000: A P 2001:3001(1000) ack 501 win 16384 
-[25.207 B008] A.1000 < B.2000: A 501:501(0) ack 3001 win 1000 
+%# The first probe goes at the write at t=10 (SHLD-29), and the later probes at intervals that grow exponentially
+%# (SHLD-30): the first alternative starts the intervals at one RTO (1 s), the second at two RTOs. In both, the server
+%# reads its 2000 bytes at t=20, and the ACK of the first probe after it opens the window, in one of three forms. The
+%# server drops the probe byte, as Linux (tcp_input.c:5604), acknowledges 2001 and offers the whole window of 2000, and
+%# the client sends the 1000 bytes. Or the server takes the probe byte, which its RCV.WND of 2000 accepts
+%# (rfc9293.txt:2310-2311, 3505-3506), acknowledges 2002 and offers 1999, at once or after its delayed-ACK time of
+%# 200 ms (Tcp.ned:515), and the client sends the other 999 bytes. The client sends its last bytes with PSH, the last
+%# buffered segment (MUST-61, rfc9293.txt:2486-2490). The server acknowledges them after its delayed-ACK time of 200 ms,
+%# and the 1000 bytes stay unread: win 1000.
+%contains-regex: postrun-command(1).out
+\[1\.205 A004\] A\.1000 > B\.2000: A P 1001:2001\(1000\) ack 501 win 16384
+\[1\.407 B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[10\.001 A005\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[10\.003 B004\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+(?:\[11\.001 A006\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[11\.003 B005\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[13\.001 A007\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[13\.003 B006\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[17\.001 A008\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[17\.003 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[25\.001 A009\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+(?:\[25\.003 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 2000
+\[25\.005 A010\] A\.1000 > B\.2000: A P 2001:3001\(1000\) ack 501 win 16384
+\[25\.207 B009\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+|\[25\.003 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 2002 win 1999
+\[25\.005 A010\] A\.1000 > B\.2000: A P 2002:3001\(999\) ack 501 win 16384
+\[25\.207 B009\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+|\[25\.203 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 2002 win 1999
+\[25\.205 A010\] A\.1000 > B\.2000: A P 2002:3001\(999\) ack 501 win 16384
+\[25\.407 B009\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+)|\[12\.001 A006\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[12\.003 B005\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[16\.001 A007\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[16\.003 B006\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[24\.001 A008\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+(?:\[24\.003 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 2000
+\[24\.005 A009\] A\.1000 > B\.2000: A P 2001:3001\(1000\) ack 501 win 16384
+\[24\.207 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+|\[24\.003 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 2002 win 1999
+\[24\.005 A009\] A\.1000 > B\.2000: A P 2002:3001\(999\) ack 501 win 16384
+\[24\.207 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+|\[24\.203 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 2002 win 1999
+\[24\.205 A009\] A\.1000 > B\.2000: A P 2002:3001\(999\) ack 501 win 16384
+\[24\.407 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 1000
+))
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Received zero-sized window, but no data waits, therefore PERSIST timer is not started.

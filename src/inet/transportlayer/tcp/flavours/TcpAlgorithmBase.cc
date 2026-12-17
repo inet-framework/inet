@@ -807,8 +807,8 @@ void TcpAlgorithmBase::startPersistTimer()
     // sender SWS avoidance (RFC 9293 section 3.8.6.2.1, rule (4)); with a zero window,
     // the first zero-window probe. processWindowUpdate() treats the two roles apart.
     state->persistOverride = state->snd_wnd > 0 && state->snd_una == state->snd_max;
-    // the first probe after one RTO (SHLD-29), at most maxPersistTimeout, as the later
-    // ones (Linux caps the first interval too)
+    // the first probe when the zero window has existed for one RTO (SHLD-29), at most
+    // maxPersistTimeout, as the later ones (Linux caps the first interval too)
     simtime_t timeout = state->rexmit_timeout;
     // RFC 9293 section 3.8.6.2.1: "The override timeout should be in the range 0.1 -
     // 1.0 seconds." Linux sends the held data from its probe timer, after one RTO
@@ -816,7 +816,13 @@ void TcpAlgorithmBase::startPersistTimer()
     if (state->persistOverride && !swsOverrideAfterRto)
         timeout = std::min(std::max(timeout, SimTime(100, SIMTIME_MS)), SimTime(1, SIMTIME_S));
     state->persist_timeout = std::min(timeout, maxPersistTimeout);
-    conn->scheduleAfter(state->persist_timeout, persistTimer);
+    // SHLD-29 counts from the time when the zero window began, so data that comes after
+    // the window has been zero for that time gets the first probe at once; Linux arms its
+    // timer one RTO after the data waits (tcp_check_probe_timer(), firstProbeFromDataWait)
+    simtime_t delay = state->persist_timeout;
+    if (!state->persistOverride && !firstProbeFromDataWait && state->zeroWindowStartTime >= SIMTIME_ZERO)
+        delay = std::max(SIMTIME_ZERO, state->zeroWindowStartTime + state->persist_timeout - simTime());
+    conn->scheduleAfter(delay, persistTimer);
 }
 
 void TcpAlgorithmBase::sendCommandInvoked()
