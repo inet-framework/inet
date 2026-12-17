@@ -55,6 +55,26 @@ Packet *RecipientQosMacDataService::defragment(Packet *mgmtFragment)
         return nullptr;
 }
 
+void RecipientQosMacDataService::deaggregateFrame(Packet *frame, std::vector<Packet *>& output)
+{
+    if (!frame->peekAtFront<Ieee80211DataHeader>()->getAMsduPresent()) {
+        output.push_back(frame);
+        return;
+    }
+    if (aMsduDeaggregation->isValidAggregate(frame)) {
+        emit(packetDeaggregatedSignal, frame);
+        auto subframes = aMsduDeaggregation->deaggregateFrame(frame);
+        output.insert(output.end(), subframes->begin(), subframes->end());
+        delete subframes;
+    }
+    else {
+        PacketDropDetails details;
+        details.setReason(INCORRECTLY_RECEIVED);
+        emit(packetDroppedSignal, frame, &details);
+        delete frame;
+    }
+}
+
 std::vector<Packet *> RecipientQosMacDataService::dataFrameReceived(Packet *dataPacket, const Ptr<const Ieee80211DataHeader>& dataHeader, IRecipientBlockAckAgreementHandler *blockAckAgreementHandler, bool interframe)
 {
     Enter_Method("dataFrameReceived");
@@ -110,18 +130,8 @@ std::vector<Packet *> RecipientQosMacDataService::dataFrameReceived(Packet *data
     }
     std::vector<Packet *> deaggregatedFrames;
     if (aMsduDeaggregation) {
-        for (auto defragmentedFrame : defragmentedFrames) {
-            auto defragmentedHeader = defragmentedFrame->peekAtFront<Ieee80211DataHeader>();
-            if (defragmentedHeader->getAMsduPresent()) {
-                emit(packetDeaggregatedSignal, defragmentedFrame);
-                auto subframes = aMsduDeaggregation->deaggregateFrame(defragmentedFrame);
-                for (auto subframe : *subframes)
-                    deaggregatedFrames.push_back(subframe);
-                delete subframes;
-            }
-            else
-                deaggregatedFrames.push_back(defragmentedFrame);
-        }
+        for (auto frame : defragmentedFrames)
+            deaggregateFrame(frame, deaggregatedFrames);
     }
     // TODO MSDU Integrity, Replay Detection, RX MSDU Rate Limiting
     return deaggregatedFrames;
@@ -184,17 +194,8 @@ std::vector<Packet *> RecipientQosMacDataService::controlFrameReceived(Packet *c
         }
         std::vector<Packet *> deaggregatedFrames;
         if (aMsduDeaggregation) {
-            for (auto frame : defragmentedFrames) {
-                if (frame->peekAtFront<Ieee80211DataHeader>()->getAMsduPresent()) {
-                    emit(packetDeaggregatedSignal, frame);
-                    auto subframes = aMsduDeaggregation->deaggregateFrame(frame);
-                    for (auto subframe : *subframes)
-                        deaggregatedFrames.push_back(subframe);
-                    delete subframes;
-                }
-                else
-                    deaggregatedFrames.push_back(frame);
-            }
+            for (auto frame : defragmentedFrames)
+                deaggregateFrame(frame, deaggregatedFrames);
         }
         // TODO MSDU Integrity, Replay Detection, RX MSDU Rate Limiting
         return deaggregatedFrames;
@@ -233,14 +234,7 @@ std::vector<Packet *> RecipientQosMacDataService::retireAgreement(RecipientBlock
         auto frame = defragment(unit.second);
         if (!frame)
             continue;
-        if (frame->peekAtFront<Ieee80211DataHeader>()->getAMsduPresent()) {
-            emit(packetDeaggregatedSignal, frame);
-            auto subframes = aMsduDeaggregation->deaggregateFrame(frame);
-            complete.insert(complete.end(), subframes->begin(), subframes->end());
-            delete subframes;
-        }
-        else
-            complete.push_back(frame);
+        deaggregateFrame(frame, complete);
     }
     return complete;
 }
