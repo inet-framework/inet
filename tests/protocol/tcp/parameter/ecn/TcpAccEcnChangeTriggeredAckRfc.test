@@ -1,0 +1,141 @@
+%description:
+
+Tcp.accEcnChangeTriggeredAck:rfc -- CE-marked data after a packet that was not CE gets an ACK at
+once; ECT(0) data after an ECT(0) pure ACK, CE data after CE data, and ECT(0) data after CE data
+wait for the delayed ACK.
+
+The claim (Tcp.ned): "AccECN receiver: which change of the IP ECN codepoint of the arriving
+packets makes the receiver ACK at once. "rfc": a CE-marked data packet after a packet that was
+not CE (RFC 9768 section 3.2.2.5.1, SHOULD); the previous packet of the first one after the
+handshake is the SYN or the SYN-ACK, and the other changes keep the delayed ACK". RFC 9768: "An
+AccECN Data Receiver SHOULD emit an ACK whenever a data packet marked CE arrives after the
+previous packet was not CE" (rfc9768.txt:1553-1555); the previous packet can be of any kind
+(rfc9768.txt:1562-1564).
+
+The classes: rfc (the default) and linux (the value of LinuxTcp). The code:
+TcpConnection::countAccEcnReceived() sets ack_now for an acceptable packet that the rule of the
+value names, and TcpAlgorithmBase::receiveSeqChanged() then sends the ACK of the data at once.
+This test rejects four wrong rules: "linux", which ACKs the first segment at once (the change
+from the Not-ECT SYN to the ECT(0) ACK of the handshake demands it); a receiver without the
+trigger, which delays the ACK of the second segment; a receiver that ACKs every CE data packet at
+once, which ACKs the third segment at once; and a receiver that also ACKs at once at the change
+from CE data to data that is not CE, as a DCTCP receiver does (rfc8257.txt:300-301), which ACKs
+the fourth segment at once. The third segment does not depend on the increment-triggered ACK of
+RFC 9768, which the model does not implement: one CE mark arrives after the ACK of the second
+segment, and a receiver with unacknowledged data acknowledges at 2 marks (rfc9768.txt:1566-1569).
+
+Host under test: host2, an AccECN server (tcpEcnMode "accecn-passive"; host1 "accecn":
+preconditions), with the delayed ACK of Tcp (200 ms, Tcp.ned:515). The SYN of host1 is Not-ECT;
+the tap marks the ACK of host1 that completes the handshake ECT(0). host1 then sends four
+segments of 100 bytes, at 0.2 s, 1 s, 2 s and 3 s; its data is ECT(0), and the tap marks the
+second and the third segment CE. The test observes the codepoint of the handshake ACK and of each
+data segment as it reaches host2.ipv4 (ECT(0) is 2, CE is 3).
+Observation: level 1, the ACKs of host2: after the first segment (ECT(0) data after the ECT(0)
+handshake ACK), none in the first 100 ms and the delayed ACK before 0.5 s (RFC 9293 MUST-40,
+rfc9293.txt:2326-2328); after the second segment (CE after ECT(0)), an ACK at once; after the
+third (CE after CE) and the fourth (ECT(0) after CE), none in the first 100 ms and the delayed
+ACK before 0.5 s.
+
+%# parameter: Tcp.accEcnChangeTriggeredAck
+%# class: rfc
+%# value: "rfc"
+%# key: *.host2.tcp.accEcnChangeTriggeredAck
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpAccEcnChangeTriggeredAckRfc")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false").nth(1).set("ipv4.ecn", "2")
+                     .describe("the ACK of host1 that completes the handshake: ECT(0)"))
+        .intercept(tap("tap").from("host1").filterPacket("ipv4.totalLengthField > 100B && tcp.sequenceNo >= {isn} + 1 + 100 && tcp.sequenceNo < {isn} + 1 + 300")
+                     .set("ipv4.ecn", "3")
+                     .describe("the second and the third data segment of host1: CE-marked"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host1")
+                  .within(0.5))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false")
+                  .first()
+                  .assertPacket("ipv4.ecn == 2")
+                  .describe("the ACK of the handshake at host2, ECT(0)")
+                  .within(0.5))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("ipv4.totalLengthField > 100B")
+                  .first()
+                  .assertPacket("ipv4.ecn == 2")
+                  .describe("the first data segment at host2, ECT(0)")
+                  .within(0.5))
+        .never(on("host2.tcp").signal("packetSentToLower")
+                   .filterPacket("tcp.ackBit == true")
+                   .describe("an ACK of host2 in the first 100 ms")
+                   .within(0.1))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true")
+                  .describe("the delayed ACK of host2")
+                  .within(0.4))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("ipv4.totalLengthField > 100B")
+                  .first()
+                  .assertPacket("ipv4.ecn == 3")
+                  .describe("the second data segment at host2, CE")
+                  .within(1.0))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true")
+                  .describe("the ACK of host2 at once")
+                  .within(0.001))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("ipv4.totalLengthField > 100B")
+                  .first()
+                  .assertPacket("ipv4.ecn == 3")
+                  .describe("the third data segment at host2, CE after the CE data")
+                  .within(1.5))
+        .never(on("host2.tcp").signal("packetSentToLower")
+                   .filterPacket("tcp.ackBit == true")
+                   .describe("an ACK of host2 in the first 100 ms")
+                   .within(0.1))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true")
+                  .describe("the delayed ACK of host2")
+                  .within(0.4))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("ipv4.totalLengthField > 100B")
+                  .first()
+                  .assertPacket("ipv4.ecn == 2")
+                  .describe("the fourth data segment at host2, ECT(0) after the CE data")
+                  .within(1.5))
+        .never(on("host2.tcp").signal("packetSentToLower")
+                   .filterPacket("tcp.ackBit == true")
+                   .describe("an ACK of host2 in the first 100 ms")
+                   .within(0.1))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true")
+                  .describe("the delayed ACK of host2")
+                  .within(0.4));
+}
+
+%activity:
+EV << "TcpAccEcnChangeTriggeredAckRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host2.tcp.accEcnChangeTriggeredAck = "rfc"    # the parameter under test
+*.host1.tcp.tcpEcnMode = "accecn"
+*.host2.tcp.tcpEcnMode = "accecn-passive"
+*.host1.app[0].sendScript = "0.2 100; 1 100; 2 100; 3 100"
+*.host1.app[0].sendBytes = 0B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpAccEcnChangeTriggeredAckRfc: PASS

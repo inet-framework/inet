@@ -10,7 +10,7 @@ Sequence of operations:
  - simulation stops at 3
 
 Each operation changes the connections that the TCP of its node holds at the
-end (Tcp.cc:99 prints their number, a listening one included). The client
+end (Tcp.cc:100 prints their number, a listening one included). The client
 connects at 0 s, and its SYN meets the down server and is lost (ARP fails, as
 arp.retryCount is 0). The shutdown of the client at 1 s closes the connection,
 and TCP deletes its connections when it stops (Tcp.ned:480), so the client

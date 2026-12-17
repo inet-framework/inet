@@ -3,9 +3,14 @@ Tests the AccECN negotiation and the ACE field (RFC 9768) with
 tcpEcnMode="accecn" on both hosts. The SYN sets AE, CWR and ECE. The SYN-ACK
 feeds back the Not-ECT SYN with ACE 0b010 (Table 2), and the ACK of the
 SYN-ACK feeds back the Not-ECT SYN-ACK with ACE 0b010 (Table 3). The data is
-ECT(0). The ACE field starts at 5 and counts the CE mark on A004 (ACE 6). The
-client halves cwnd as for an ECN-Echo (section 3.1.5) and sends no CWR. The
-data of the server also carries the ACE field.
+ECT(0). The ACE field starts at 5 and counts the CE mark on A010 (ACE 6). The
+first three writes grow cwnd to four segments. A010 is CE-marked data after a
+packet that was not CE, so the server ACKs it at once (section 3.2.2.5.1). The
+client responds as to an ECN-Echo (section 3.1.5): its window falls to two
+segments, A011 is still in flight, so one segment goes at B006, where four
+would go without a response. The client sends no CWR. The data of the server
+also carries the ACE field. At the other edges of the ECN field, the ACK may go
+at once or after the delayed ACK.
 
 %inifile: omnetpp.ini
 [General]
@@ -18,9 +23,9 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 3000"
-*.srv_app.sendScript="2.0 1000"
-*.tcptester.script="a4 ce"
+*.cli_app.sendScript="1.0 1024; 1.5 2048; 2.0 2048; 2.5 3072; 2.501 5120"
+*.srv_app.sendScript="4.0 1000"
+*.tcptester.script="a10 ce; b5 delete"
 *.*_tcp.accEcnOptionEnabled = false # the ACE field alone (tcp_accecn_option_* test the option)
 *.*_tcp.tcpEcnMode = "accecn"
 
@@ -39,6 +44,27 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The ACK at an edge of the ECN field other than CE after not-CE has two sources. RFC 9768 asks for an ACK at once
+%# only "whenever a data packet marked CE arrives after the previous packet was not CE" (rfc9768.txt:1553-1555), so
+%# Tcp delays the other ACKs by 200 ms (RFC 9293 SHLD-18, MUST-40, rfc9293.txt:2326-2328; delayedAckTimeout,
+%# Tcp.ned:515). Linux ACKs at once at each change of the field (tcp_ecn.h:317-324). The %subst lines below accept
+%# both times at these edges: B002 (A003 is the first ECT(0) packet after the Not-ECT handshake) and A016 (the data
+%# of the server is ECT(0) after the Not-ECT ACKs of the server). Each write starts at a fixed time, after the data
+%# before it is acknowledged, so the later lines do not depend on these times. The ACK of A011 (ECT(0) after CE) is
+%# not pinned: with Linux it goes at 2.504, between B006 and A012, and shifts the counter of the B lines after it.
+%subst: /\[1\.[02]03 B002\]/[1.003|1.203 B002]/
+%subst: /\[4\.001 B\d{3}\]/[4.001 B...]/
+%subst: /\[4\.[02]03 A016\]/[4.003|4.203 A016]/
+%#--------------------------------------------------------------------------------------------------------------
+%# Slow start grows cwnd by one segment at each of B002, B003 and B004, to four segments (RFC 5681 equation (2),
+%# rfc5681.txt:300). Each write fills at least half of cwnd, so cwnd grows also where it grows only while the sender
+%# is cwnd-limited (cwndLimitedSlowStart, Tcp.ned:538; Linux tcp_is_cwnd_limited()). B003 and B004 go at the second
+%# full-sized segment (RFC 9293 SHLD-19, rfc9293.txt:2328-2332; delayedAckFrameCount, Tcp.ned:516). The last segment
+%# of each write is the last buffered segment, with P (RFC 9293 MUST-61, rfc9293.txt:2488-2490); A011 has none,
+%# because the rest of its write waits behind it. Nothing is in flight at 2.5, so A008 to A010 go, and A011 fills
+%# cwnd at 2.501. The tester deletes B005, the ACK of A009, so B006 is the first ACK of the four segments. A010 is
+%# CE-marked data after A009, which was not CE, so B006 goes at once (rfc9768.txt:1553-1555) and acknowledges A008
+%# to A010.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
@@ -46,20 +72,41 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A W 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A E N 1:1025(1024) ack 501 win 16384 ECT(0) 
-[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1025 win 16384 
-[1.205 A004] A.1000 > B.2000: A E N 1025:2049(1024) ack 501 win 16384 CE # marking CE
-[1.407 B003] A.1000 < B.2000: A W N 501:501(0) ack 2049 win 16384 
-[1.409 A005] A.1000 > B.2000: A P E N 2049:3001(952) ack 501 win 16384 ECT(0) 
-[1.611 B004] A.1000 < B.2000: A W N 501:501(0) ack 3001 win 16384 
-[2.001 B005] A.1000 < B.2000: A P W N 501:1501(1000) ack 3001 win 16384 ECT(0) 
-[2.203 A006] A.1000 > B.2000: A E N 3001:3001(0) ack 1501 win 16384 
+[1.001 A003] A.1000 > B.2000: A P E N 1:1025(1024) ack 501 win 16384 ECT(0) 
+[1.003|1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1025 win 16384 
+[1.501 A004] A.1000 > B.2000: A E N 1025:2049(1024) ack 501 win 16384 ECT(0) 
+[1.501 A005] A.1000 > B.2000: A P E N 2049:3073(1024) ack 501 win 16384 ECT(0) 
+[1.503 B003] A.1000 < B.2000: A E N 501:501(0) ack 3073 win 16384 
+[2.001 A006] A.1000 > B.2000: A E N 3073:4097(1024) ack 501 win 16384 ECT(0) 
+[2.001 A007] A.1000 > B.2000: A P E N 4097:5121(1024) ack 501 win 16384 ECT(0) 
+[2.003 B004] A.1000 < B.2000: A E N 501:501(0) ack 5121 win 16384 
+[2.501 A008] A.1000 > B.2000: A E N 5121:6145(1024) ack 501 win 16384 ECT(0) 
+[2.501 A009] A.1000 > B.2000: A E N 6145:7169(1024) ack 501 win 16384 ECT(0) 
+[2.501 A010] A.1000 > B.2000: A P E N 7169:8193(1024) ack 501 win 16384 CE # marking CE
+[2.502 A011] A.1000 > B.2000: A E N 8193:9217(1024) ack 501 win 16384 ECT(0) 
+[2.503 B005] A.1000 < B.2000: A E N 501:501(0) ack 7169 win 16384 # deleting
+[2.503 B006] A.1000 < B.2000: A W N 501:501(0) ack 8193 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-AccECN: ACE=6, packets acknowledged=1, new CE marks=1 (mod 8: 1)
+%# B006 reports the CE mark (ACE 6). FlightSize and cwnd are both four segments, so each reading of the response gives
+%# a window of two segments: RFC 3168 halves cwnd (rfc3168.txt:968-972) with a floor of one MSS (rfc3168.txt:990-991),
+%# RFC 5681 equation (4) gives max(FlightSize / 2, 2*SMSS) (rfc5681.txt:376-379), and Linux gives max(cwnd / 2, 2)
+%# (tcp_cong.c:519). A011 is still in flight, so one segment goes: A012. PRR gives the same, as inflight (1) is below
+%# ssthresh (2): SndCnt = ssthresh - inflight (RFC 9937, rfc9937.txt:505-534; Linux tcp_cwnd_reduction(),
+%# tcp_input.c:2985-3008). Without the response, cwnd would grow to five segments (rfc5681.txt:300), and four segments
+%# would go at 2.505.
+%contains: postrun-command(1).out
+[2.505 A012] A.1000 > B.2000: A E N 9217:10241(1024) ack 501 win 16384 ECT(0) 
+%not-contains: postrun-command(1).out
+[2.505 A013]
 %#--------------------------------------------------------------------------------------------------------------
+%# The data of the server carries its ACE field (6), and the ACK of the client carries ACE 5 and no CWR.
+%contains: postrun-command(1).out
+[4.001 B...] A.1000 < B.2000: A P W N 501:1501(1000) ack 13313 win 16384 ECT(0) 
+[4.003|4.203 A016] A.1000 > B.2000: A E N 13313:13313(0) ack 1501 win 16384 
+%#--------------------------------------------------------------------------------------------------------------
+%# B006 acknowledges three segments and raises the ACE field from 5 to 6: one CE mark.
 %contains: stdout
-cwnd = cwnd / 2: received ECN-Echo ACK... new cwnd = 1024
+AccECN: ACE=6, packets acknowledged=3, new CE marks=1 (mod 8: 1)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

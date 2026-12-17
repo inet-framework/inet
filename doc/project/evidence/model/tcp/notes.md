@@ -28,7 +28,7 @@ RFC 9293 MUST-61 binds a sender whose SEND call offers no PUSH flag to set PSH o
 
 ### The checksum is inserted one layer down
 
-With `checksumMode = "computed"`, the TCP checksum is written by a hook that the TCP module registers in IPv4's post-routing stage ([Tcp.cc:67-69](../../../../../src/inet/transportlayer/tcp/Tcp.cc#L67-L69)). At the TCP module's own `packetSentToLower` the field is still zero. Any check that reads the checksum must observe at the link layer, not at the transport module. The default mode is again `"declared"`, a placeholder.
+With `checksumMode = "computed"`, the TCP checksum is written by a hook that the TCP module registers in IPv4's post-routing stage ([Tcp.cc:68-70](../../../../../src/inet/transportlayer/tcp/Tcp.cc#L67-L69)). At the TCP module's own `packetSentToLower` the field is still zero. Any check that reads the checksum must observe at the link layer, not at the transport module. The default mode is again `"declared"`, a placeholder.
 
 ### The default mode has no flow control, by the model's own words
 

@@ -1962,6 +1962,22 @@ void TcpConnection::countAccEcnReceived(Packet *tcpSegment, int payloadLength)
         else if (ecn == IP_ECN_ECT_1)
             state->rcvEct1Bytes += payloadLength;
     }
+    // section 3.2.2.5.1, change-triggered ACKs: "An AccECN Data Receiver SHOULD emit an
+    // ACK whenever a data packet marked CE arrives after the previous packet was not CE"
+    // (rfc9768.txt:1553-1555). The previous packet is a packet of any kind (1562-1564);
+    // before the first one after the handshake, it is the SYN or the SYN-ACK. The other
+    // changes keep the delayed ACK. accEcnChangeTriggeredAck = "linux": Linux demands an
+    // ACK at once at each change of the codepoint (ICSK_ACK_NOW), also at a pure ACK, and
+    // the demand waits for the next ACK; its active opener starts from Not-ECT, not from
+    // the SYN-ACK (tcp_ecn_received_counters(), tcp_ecn.h:317-326; tcp.c:3435).
+    bool linuxRule = tcpMain->accEcnChangeAckLinux;
+    int previousEcn = state->rcvLastEcnCodepoint >= 0 ? state->rcvLastEcnCodepoint
+            : linuxRule && state->active ? IP_ECN_NOT_ECT : state->accEcnReflectCodepoint;
+    if (linuxRule ? ecn != previousEcn : ecn == IP_ECN_CE && payloadLength > 0 && previousEcn != IP_ECN_CE) {
+        EV_INFO << "AccECN: the ECN codepoint changed from " << previousEcn << " to " << ecn << ", the next ACK goes at once\n";
+        state->ack_now = true;
+    }
+    state->rcvLastEcnCodepoint = ecn;
 }
 
 void TcpConnection::processAccEcnAce(const Ptr<const TcpHeader>& tcpHeader)

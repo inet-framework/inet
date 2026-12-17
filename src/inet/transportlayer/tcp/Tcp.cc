@@ -55,6 +55,7 @@ void Tcp::initialize(int stage)
         alignOptions = par("alignOptions");
         accEcnBareTimeWaitAck = par("accEcnBareTimeWaitAck");
         accEcnOptionLinux = !strcmp(par("accEcnOptionPolicy").stringValue(), "linux");
+        accEcnChangeAckLinux = !strcmp(par("accEcnChangeTriggeredAck").stringValue(), "linux");
         sendMssOption = par("sendMssOption");
         ecnMarkAll = par("ecnMarkAll");
         fastOpenCookieCacheSize = par("fastopenCookieCacheSize");

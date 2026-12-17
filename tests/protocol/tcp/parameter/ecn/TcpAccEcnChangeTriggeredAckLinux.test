@@ -1,0 +1,91 @@
+%description:
+
+Tcp.accEcnChangeTriggeredAck:linux -- a change of the codepoint at a pure ACK makes the ACK of
+the next data segment go at once.
+
+The claim (Tcp.ned): ""linux": each change of the codepoint of an acceptable packet, also of a
+pure ACK, after which the next ACK goes at once (ICSK_ACK_NOW waits for it), and the active
+opener compares its first packet with Not-ECT, as Linux (tcp_ecn_received_counters()); "linux"
+departs from the rule of RFC 9768 section 3.2.2.5.1, which asks for an ACK at once only
+"whenever a data packet marked CE arrives after the previous packet was not CE"". Linux: the
+server compares the ACK of the handshake with the codepoint of the SYN (tcp_ecn_openreq_child(),
+tcp_minisocks.c:487-489); at a change, tcp_ecn_received_counters() sets ICSK_ACK_NOW
+(tcp_ecn.h:317-326), which stays pending while no ACK is scheduled, and __tcp_ack_snd_check()
+sends the ACK of the next data at once.
+
+The classes: rfc (the default) and linux (the value of LinuxTcp). The code:
+TcpConnection::countAccEcnReceived() sets ack_now at each change of the codepoint of an
+acceptable packet; only an ACK clears it (TcpAlgorithmBase::ackSent()), and
+TcpAlgorithmBase::receiveSeqChanged() sends the ACK of the next data at once. This test
+separates "linux" from "rfc", which waits for the delayed ACK (no CE mark), and from a rule that
+compares only the data segment with the packet before it, or that forgets the demand of a pure
+ACK: the data segment is ECT(0) after an ECT(0) packet, and the test observes both codepoints as
+they reach host2.ipv4 (ECT(0) is 2). The scenario does not show the start of the active opener
+from Not-ECT, because host2 is the server.
+
+Host under test: host2, an AccECN server (tcpEcnMode "accecn-passive"; host1 "accecn":
+preconditions), with the delayed ACK of Tcp (200 ms, Tcp.ned:515). The SYN of host1 is Not-ECT;
+the tap marks the ACK of host1 that completes the handshake ECT(0). host1 then sends one segment
+of 100 bytes at 0.2 s, which the model sends ECT(0) (RFC 9768 section 3.1.5 asks for an ECT
+codepoint, rfc9768.txt:1038-1040).
+Observation: level 1, the SYN reaches host2.ipv4 Not-ECT (0), the handshake ACK and the data
+segment with ECT(0), and the ACK of host2 goes at once after the data segment.
+
+%# parameter: Tcp.accEcnChangeTriggeredAck
+%# class: linux
+%# value: "linux"
+%# key: *.host2.tcp.accEcnChangeTriggeredAck
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpAccEcnChangeTriggeredAckLinux")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false").nth(1).set("ipv4.ecn", "2")
+                     .describe("the ACK of host1 that completes the handshake: ECT(0)"))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true")
+                  .first()
+                  .assertPacket("ipv4.ecn == 0")
+                  .describe("the SYN at host2, Not-ECT")
+                  .within(0.5))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false")
+                  .first()
+                  .assertPacket("ipv4.ecn == 2")
+                  .describe("the ACK of the handshake at host2, ECT(0)")
+                  .within(0.5))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("ipv4.totalLengthField > 100B")
+                  .first()
+                  .assertPacket("ipv4.ecn == 2")
+                  .describe("the data segment at host2, ECT(0)")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true")
+                  .describe("the ACK of host2 at once")
+                  .within(0.001));
+}
+
+%activity:
+EV << "TcpAccEcnChangeTriggeredAckLinux compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host2.tcp.accEcnChangeTriggeredAck = "linux"    # the parameter under test
+*.host1.tcp.tcpEcnMode = "accecn"
+*.host2.tcp.tcpEcnMode = "accecn-passive"
+*.host1.app[0].sendBytes = 100B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpAccEcnChangeTriggeredAckLinux: PASS
