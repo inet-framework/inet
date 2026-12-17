@@ -206,6 +206,7 @@ class INET_API Tcp : public TransportProtocolBase
     bool accEcnBareTimeWaitAck = false; // from the accEcnBareTimeWaitAck parameter
     cMessage *stopCheckTimer = nullptr; // ends the wait of a stop for the connections, in an event of its own
     bool accEcnOptionLinux = false; // from the accEcnOptionPolicy parameter: "linux"
+    bool accEcnChangeAckLinux = false; // from the accEcnChangeTriggeredAck parameter: "linux"
     bool sendMssOption = true; // from the sendMssOption parameter: send the MSS option in the SYN and the SYN-ACK
     bool ecnMarkAll = false; // from the ecnMarkAll parameter
 

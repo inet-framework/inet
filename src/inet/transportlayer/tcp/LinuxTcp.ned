@@ -105,4 +105,6 @@ simple LinuxTcp extends Tcp
         mssOptionFollowsPathMtu = default(true);
         // data that waits for a zero window: tcp_check_probe_timer() arms the probe timer one RTO from then
         firstProbeFromDataWait = default(true);
+        // AccECN: tcp_ecn_received_counters() demands an ACK at once at each change of the ECN codepoint
+        accEcnChangeTriggeredAck = default("linux");
 }

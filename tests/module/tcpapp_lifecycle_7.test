@@ -10,7 +10,7 @@ Sequence of operations:
  - simulation stops at 10s
 
 Each operation changes the bytes that the client receives, or the connections
-that the TCP of its node holds at the end (Tcp.cc:99 prints their number, a
+that the TCP of its node holds at the end (Tcp.cc:100 prints their number, a
 listening one included). The client connects at 0 s, sends a request of 100
 bytes, gets the echo of 100 bytes (replyLength), waits 100 ms (thinkTime) and
 sends the next request (TcpBasicClientApp.ned:17-20, 60; TcpEchoApp.ned:13-15):

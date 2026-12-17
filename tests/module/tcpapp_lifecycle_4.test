@@ -10,7 +10,7 @@ Sequence of operations:
  - simulation stops at 3
 
 Each operation changes the connections that the TCP of its node holds at the
-end (Tcp.cc:99 prints their number, a listening one included), or the bytes
+end (Tcp.cc:100 prints their number, a listening one included), or the bytes
 that the client receives. The shutdown of the server at 1 s closes its
 listening connection, and TCP deletes its connections when it stops
 (Tcp.ned:480), so the server ends with 0 connections. With its node, the

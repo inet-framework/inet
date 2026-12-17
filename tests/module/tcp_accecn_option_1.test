@@ -7,7 +7,10 @@ recommended scheme of section 3.2.3.3 applies: the option goes on an ACK after
 a byte count changed, with each field that ever changed, in the order that
 needs fewer fields. ECT(0) data gives an AccECN0 option with EE0B alone; after
 the CE mark on A004, it has EE0B and ECEB. The data of the server (B005)
-carries no option, because no count changed.
+carries no option, because no count changed. A004 is CE-marked data after a
+packet that was not CE, so the server ACKs it at once (section 3.2.2.5.1). At
+the other edges of the ECN field, the ACK may go at once or after the delayed
+ACK.
 
 %inifile: omnetpp.ini
 [General]
@@ -40,6 +43,24 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The ACK at an edge of the ECN field other than CE after not-CE has two sources. RFC 9768 asks for an ACK at once
+%# only "whenever a data packet marked CE arrives after the previous packet was not CE" (rfc9768.txt:1553-1555), so
+%# Tcp delays the other ACKs by 200 ms (RFC 9293 SHLD-18, MUST-40, rfc9293.txt:2326-2328; delayedAckTimeout,
+%# Tcp.ned:515). Linux ACKs at once at each change of the field (tcp_ecn.h:317-324). There are three such edges: A003
+%# (the first ECT(0) packet after the Not-ECT handshake, ACK B002), A005 (ECT(0) after CE, ACK B004) and B005 (ECT(0)
+%# data after the Not-ECT ACKs of the server, ACK A006). The regex block below accepts both times of these ACKs and
+%# ties the lines that follow from B002 to its time: the group "early" matches when B002 goes at once, and then
+%# A004, B003 and A005 also come 200 ms earlier, as (?(early)0|2) gives their tenth of a second; B004 comes 2 ms or
+%# 202 ms after A005. So B003 comes 2 ms after A004 in each accepted timeline: the ACK at once of the CE edge.
+%#--------------------------------------------------------------------------------------------------------------
+%# A004 is CE-marked data after A003, which was not CE: "An AccECN Data Receiver SHOULD emit an ACK whenever a data
+%# packet marked CE arrives after the previous packet was not CE" (RFC 9768 section 3.2.2.5.1, rfc9768.txt:1553-1555),
+%# so B003 goes 2 ms after A004. B003 reports the CE mark, and the client responds (rfc9768.txt:1061-1064), but each
+%# reading of the response leaves room for the 964 bytes of A005, and nothing is in flight: RFC 3168 halves the 2036
+%# bytes of cwnd (rfc3168.txt:968-972), RFC 5681 equation (4) gives at least 2*SMSS (rfc5681.txt:376-379), Linux at
+%# least two segments (tcp_cong.c:519), and PRR at least DeliveredData + SMSS (rfc9937.txt:505-534). So A005 goes at
+%# once (rfc5681.txt:152-154); Nagle held it while A004 was not acknowledged (RFC 9293 SHLD-7,
+%# rfc9293.txt:1860-1866).
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
@@ -48,13 +69,15 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A W 1:1(0) ack 501 win 16384   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A E N 1:1013(1012) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
-[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1013 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1013)
-[1.205 A004] A.1000 > B.2000: A E N 1013:2037(1024) ack 501 win 16384 CE # marking CE
-[1.407 B003] A.1000 < B.2000: A W N 501:501(0) ack 2037 win 16384   Option(s): AccECN0(e0b=1013,ceb=1024)
-[1.409 A005] A.1000 > B.2000: A P E N 2037:3001(964) ack 501 win 16384 ECT(0) 
-[1.611 B004] A.1000 < B.2000: A W N 501:501(0) ack 3001 win 16384   Option(s): AccECN0(e0b=1977,ceb=1024)
-[2.001 B005] A.1000 < B.2000: A P W N 501:1501(1000) ack 3001 win 16384 ECT(0) 
-[2.203 A006] A.1000 > B.2000: A E N 3001:3001(0) ack 1501 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1001)
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1000 > B\.2000: A E N 1:1013\(1012\) ack 501 win 16384 ECT\(0\)   Option\(s\): NOP AccECN0\(e0b=1,ceb=0,e1b=1\)
+\[1\.(?:(?P<early>0)|2)03 B002\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1013 win 16384   Option\(s\): NOP NOP NOP AccECN0\(e0b=1013\)
+\[1\.(?(early)0|2)05 A004\] A\.1000 > B\.2000: A E N 1013:2037\(1024\) ack 501 win 16384 CE # marking CE
+\[1\.(?(early)0|2)07 B003\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 2037 win 16384   Option\(s\): AccECN0\(e0b=1013,ceb=1024\)
+\[1\.(?(early)0|2)09 A005\] A\.1000 > B\.2000: A P E N 2037:3001\(964\) ack 501 win 16384 ECT\(0\)
+\[1\.(?(early)[02]|[24])11 B004\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 3001 win 16384   Option\(s\): AccECN0\(e0b=1977,ceb=1024\)
+\[2\.001 B005\] A\.1000 < B\.2000: A P W N 501:1501\(1000\) ack 3001 win 16384 ECT\(0\)
+\[2\.[02]03 A006\] A\.1000 > B\.2000: A E N 3001:3001\(0\) ack 1501 win 16384   Option\(s\): NOP NOP NOP AccECN0\(e0b=1001\)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
