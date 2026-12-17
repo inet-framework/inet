@@ -19,6 +19,8 @@ class INET_API FlatGround : public IGround, public Module
 {
   protected:
     double elevation = NaN;
+    // the whole plane
+    std::vector<Polygon> coverage = { Polygon({ Coord(-INFINITY, -INFINITY, 0), Coord(INFINITY, -INFINITY, 0), Coord(INFINITY, INFINITY, 0), Coord(-INFINITY, INFINITY, 0) }) };
 
   protected:
     virtual void initialize(int stage) override;
@@ -27,6 +29,7 @@ class INET_API FlatGround : public IGround, public Module
     virtual Coord computeGroundProjection(const Coord& position) const override;
     virtual Coord computeGroundNormal(const Coord& position) const override;
     virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const override;
+    virtual const std::vector<Polygon>& getCoverage() const override { return coverage; }
 };
 
 } // namespace physicalenvironment

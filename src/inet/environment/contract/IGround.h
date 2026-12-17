@@ -8,7 +8,10 @@
 #ifndef __INET_IGROUND_H
 #define __INET_IGROUND_H
 
+#include <vector>
+
 #include "inet/common/geometry/common/Coord.h"
+#include "inet/common/geometry/object/Polygon.h"
 #include "inet/environment/contract/TerrainProfile.h"
 
 namespace inet {
@@ -44,6 +47,16 @@ class INET_API IGround
      * throws an error.
      */
     virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const = 0;
+
+    /**
+     * Returns the regions where the ground may have data, as polygons in the x-y plane of
+     * the scene; the z coordinates of their points are 0. Outside all regions, the ground
+     * has no data. Inside a region, it may still lack data at some points, such as the
+     * missing samples of an elevation file. A ground without bounds returns one rectangle
+     * whose corners have infinite x and y coordinates. The edges of the regions are subject
+     * to rounding errors.
+     */
+    virtual const std::vector<Polygon>& getCoverage() const = 0;
 };
 
 } // namespace physicalenvironment

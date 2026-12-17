@@ -1,0 +1,52 @@
+%description:
+Tests the coverage of FlatGround, and its projection and normal.
+
+A flat ground covers the whole plane, which it reports as one rectangle whose corners have
+infinite x and y coordinates. Its projection keeps x and y and sets z to the elevation of
+the ground, 100 m, and its normal points up.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.GroundCoverageTest;
+
+network GroundCoverageTestNetwork
+{
+    submodules:
+        physicalEnvironment: PhysicalEnvironment;
+        test: GroundCoverageTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = GroundCoverageTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.physicalEnvironment.ground.typename = "FlatGround"
+*.physicalEnvironment.ground.elevation = 100m
+
+*.test.positions = [[1000m, -2000m, 30m]]
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground coverage: 1 regions
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0: 4 points
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 0: (-inf, -inf, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 1: (inf, -inf, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 2: (inf, inf, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 3: (-inf, inf, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (1000.000, -2000.000, 30.000): (1000.000, -2000.000, 100.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (1000.000, -2000.000, 30.000): (0.00000, 0.00000, 1.00000)
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

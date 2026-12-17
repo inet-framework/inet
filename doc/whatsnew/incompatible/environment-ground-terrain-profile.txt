@@ -1,5 +1,7 @@
-A ground model supplies the terrain profile between two positions
+A ground model supplies the terrain profile between two positions and the area it covers
 
 IGround has a new pure virtual method, computeTerrainProfile(), which returns the terrain along the path between two scene positions: samples of the distance along the ground and the terrain elevation, the heights of the two positions above the terrain, and the radius of the surface that the elevations are measured from. Path loss models that account for the terrain between a transmitter and a receiver use it.
 
-FlatGround implements it with the two end points of its plane. OsgEarthGround reports an error, because it has no implementation. A ground model outside INET no longer compiles until it overrides the method; the migration guide says how.
+IGround also has a new pure virtual method getCoverage(), which returns the regions of the scene where the ground may have data, as polygons. A ground without bounds returns one rectangle with infinite coordinates. The terrain visualizer uses it to find the area to draw.
+
+FlatGround implements the profile with the two end points of its plane, and covers the whole plane. OsgEarthGround reports an error for a profile, because it has no implementation, and covers the whole plane. A ground model outside INET no longer compiles until it overrides both methods; the migration guide says how.

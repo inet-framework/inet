@@ -47,6 +47,45 @@ void ElevationMapGround::initialize(int stage)
         for (int i = 0; i < elevationFiles->size(); i++)
             loadElevationFile(elevationFiles->get(i).stdstringValue());
     }
+    else if (stage == INITSTAGE_PHYSICAL_ENVIRONMENT)
+        // the coordinate system is initialized in the local stage
+        computeCoverage();
+}
+
+void ElevationMapGround::computeCoverage()
+{
+    for (auto& grid : grids) {
+        // the corners in the order north-west, north-east, south-east, south-west
+        GeoCoord corners[4] = {
+            GeoCoord(grid.getNorthLatitude(), grid.getWestLongitude(), m(0)),
+            GeoCoord(grid.getNorthLatitude(), grid.getEastLongitude(), m(0)),
+            GeoCoord(grid.getSouthLatitude(), grid.getEastLongitude(), m(0)),
+            GeoCoord(grid.getSouthLatitude(), grid.getWestLongitude(), m(0)),
+        };
+        // the points of an edge are at most one waypoint spacing apart, so that the polygon
+        // follows an edge that the coordinate system curves
+        std::vector<Coord> points;
+        for (int i = 0; i < 4; i++) {
+            const GeoCoord& from = corners[i];
+            const GeoCoord& to = corners[(i + 1) % 4];
+            double length = coordinateSystem->computeSceneCoordinate(from).distance(coordinateSystem->computeSceneCoordinate(to));
+            int numSteps = std::max(1, (int)std::ceil(length / WAYPOINT_SPACING));
+            for (int k = 0; k < numSteps; k++) {
+                double fraction = (double)k / numSteps;
+                GeoCoord point(from.latitude + (to.latitude - from.latitude) * fraction, from.longitude + (to.longitude - from.longitude) * fraction, m(0));
+                Coord scenePoint = coordinateSystem->computeSceneCoordinate(point);
+                points.push_back(Coord(scenePoint.x, scenePoint.y, 0));
+            }
+        }
+        coverage.push_back(Polygon(points));
+    }
+}
+
+const std::vector<Polygon>& ElevationMapGround::getCoverage() const
+{
+    if (coverage.empty())
+        throw cRuntimeError("The coverage of the ground is not known before the initialization stage of the physical environment");
+    return coverage;
 }
 
 void ElevationMapGround::loadElevationFile(const std::string& fileName)

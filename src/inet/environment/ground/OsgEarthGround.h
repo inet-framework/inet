@@ -29,6 +29,8 @@ class INET_API OsgEarthGround : public IGround, public Module
     osgEarth::Map *map = nullptr;
     osgEarth::ElevationQuery *elevationQuery = nullptr;
     ModuleRefByPar<IGeographicCoordinateSystem> coordinateSystem;
+    // the extent of the data of the map is not queried, so the coverage is the whole plane
+    std::vector<Polygon> coverage = { Polygon({ Coord(-INFINITY, -INFINITY, 0), Coord(INFINITY, -INFINITY, 0), Coord(INFINITY, INFINITY, 0), Coord(-INFINITY, INFINITY, 0) }) };
 
     virtual void initialize() override;
 
@@ -36,6 +38,7 @@ class INET_API OsgEarthGround : public IGround, public Module
     virtual Coord computeGroundProjection(const Coord& position) const override;
     virtual Coord computeGroundNormal(const Coord& position) const override;
     virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const override;
+    virtual const std::vector<Polygon>& getCoverage() const override { return coverage; }
 };
 
 } // namespace physicalenvironment

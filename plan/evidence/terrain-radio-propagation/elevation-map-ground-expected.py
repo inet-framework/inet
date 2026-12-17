@@ -159,3 +159,33 @@ for i, lon in enumerate(lons):
 # eastern grid would be at 0.012 and 0.016 only, both at 100 m: the ridge would be missing
 old = sorted(set([lon1, (lon1 + lon2) / 2, lon2, 0.004, 0.008, 0.012, 0.016]))
 print("with the lines of the western grid only: %d samples, highest elevation %.0f m" % (len(old), max(elevation(l) for l in old)))
+
+print()
+print("== GroundCoverage_ElevationMapGround_1: the two grids of TerrainProfile_ElevationMapGround_5")
+# A region is the rectangle of the samples of one grid, from its north-west corner clockwise,
+# with points on each edge at most 1 km apart in the scene. On the flat map at latitude 0,
+# x = 111320 m * lon and y = -111320 m * lat.
+def region(north, south, west, east):
+    corners = [(north, west), (north, east), (south, east), (south, west)]
+    points = []
+    for i in range(4):
+        (lat1, lon1), (lat2, lon2) = corners[i], corners[(i + 1) % 4]
+        length = math.hypot(lon2 - lon1, lat2 - lat1) * METERS_PER_DEGREE
+        steps = max(1, math.ceil(length / 1000))
+        for k in range(steps):
+            f = k / steps
+            lat, lon = lat1 + (lat2 - lat1) * f, lon1 + (lon2 - lon1) * f
+            points.append((lon * METERS_PER_DEGREE, -lat * METERS_PER_DEGREE))
+    return points
+for name, r in (("west", region(0.004, -0.004, 0, 0.012)), ("east", region(0.002, -0.002, 0.012, 0.020))):
+    print("%s: %d points: %s" % (name, len(r), ", ".join("(%.3f, %.3f, 0.000)" % p for p in r)))
+# projections: the western grid is at 100 m; the eastern grid has the ridge of 300 m on the
+# column at the longitude 0.013. The normal comes from the neighbors one cell to the east and
+# one cell to the north: on the ridge, the terrain falls 200 m over one cell of 0.001 degrees
+# to the east, and it is level to the north.
+for lon in (0.006, 0.0125, 0.013, 0.0165):
+    print("lon %g: x = %.3f m" % (lon, lon * METERS_PER_DEGREE))
+print("elevation at lon 0.0125: %.3f m (half way between 100 m and 300 m)" % ((100 + 300) / 2))
+slope = -200 / (0.001 * METERS_PER_DEGREE)
+norm = math.sqrt(1 + slope ** 2)
+print("normal on the ridge = (%.5f, %.5f, %.5f)" % (-slope / norm, 0, 1 / norm))

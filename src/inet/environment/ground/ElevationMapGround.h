@@ -30,12 +30,14 @@ class INET_API ElevationMapGround : public IGround, public Module
   protected:
     ModuleRefByPar<IGeographicCoordinateSystem> coordinateSystem;
     std::vector<ElevationGrid> grids;
+    std::vector<Polygon> coverage; // one region for each grid
 
   protected:
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
     virtual void initialize(int stage) override;
 
     void loadElevationFile(const std::string& fileName);
+    void computeCoverage();
     const ElevationGrid *findGrid(deg latitude, deg longitude) const;
     const ElevationGrid& getGrid(deg latitude, deg longitude) const;
     m getElevation(deg latitude, deg longitude) const { return getGrid(latitude, longitude).getElevation(latitude, longitude); }
@@ -44,6 +46,7 @@ class INET_API ElevationMapGround : public IGround, public Module
     virtual Coord computeGroundProjection(const Coord& position) const override;
     virtual Coord computeGroundNormal(const Coord& position) const override;
     virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const override;
+    virtual const std::vector<Polygon>& getCoverage() const override;
 };
 
 } // namespace physicalenvironment
