@@ -3628,9 +3628,46 @@ void TcpConnection::chargeRcvBuffer(uint32_t payloadBytes)
     if (payloadBytes >= rcvMssEstimate) {
         if (payloadBytes != rcvMssEstimate) {
             uint64_t ratio = ((uint64_t)payloadBytes << 8) / truesize;
+            uint8_t oldRatio = rcvScalingRatio;
             rcvScalingRatio = (uint8_t)std::min<uint64_t>(ratio ? ratio : 1, 255);
+            if (state->rcv_ssthresh > 0 && rcvScalingRatio != oldRatio)
+                moveWindowClampToRatio();
         }
         rcvMssEstimate = std::min<uint32_t>(payloadBytes, state->advertisedMss > 0 ? (uint32_t)state->advertisedMss : payloadBytes);
+    }
+}
+
+void TcpConnection::moveWindowClampToRatio()
+{
+    // windowAutoTuning, as Linux tcp_measure_rcv_mss() (tcp_input.c:244-259) and
+    // tcp_set_window_clamp() (tcp.c:3792-3822): a new ratio moves the clamp to the buffer at
+    // that ratio; a lower clamp lowers rcv_ssthresh, a higher one raises it to the window
+    // offered, and the receive space stays at most the clamp. The clamp stays at most 65535
+    // << the shift count in effect, which Linux sets only at the SYN (tcp_output.c:271-273)
+    uint64_t maxWin = (uint64_t)TCP_MAX_WIN << (state->ws_enabled ? state->rcv_wnd_scale : 0);
+    uint32_t clamp = (uint32_t)std::min<uint64_t>(((uint64_t)state->rcvBufferSize * rcvScalingRatio) >> 8, maxWin);
+    if (clamp < state->window_clamp)
+        state->rcv_ssthresh = std::min(state->rcv_ssthresh, clamp);
+    else if (clamp > state->window_clamp)
+        state->rcv_ssthresh = std::max(std::min(state->rcv_wnd, clamp), state->rcv_ssthresh);
+    state->window_clamp = clamp;
+    if (rcvqSpace > clamp)
+        rcvqSpace = clamp;
+}
+
+void TcpConnection::growRcvSsthresh(uint32_t payloadLength)
+{
+    // windowAutoTuning, as Linux tcp_grow_window(): a data segment grows the offer by
+    // max(2 * MSS, 2 * its length), up to the clamp and the free buffer at the ratio of
+    // payload to truesize, tcp_space() (tcp_input.c:706, 726)
+    if (state->rcv_ssthresh == 0)
+        return;
+    uint64_t freeSpace = rcvBufOccupancy < state->rcvBufferSize ? (((uint64_t)state->rcvBufferSize - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
+    uint32_t limit = (uint32_t)std::min<uint64_t>(state->window_clamp, freeSpace);
+    if (state->rcv_ssthresh < limit) {
+        uint32_t increase = std::max<uint32_t>(2 * state->snd_mss, 2 * payloadLength);
+        state->rcv_ssthresh += std::min(limit - state->rcv_ssthresh, increase);
+        EV_DETAIL << "Window auto-tuning: the offer grows to " << state->rcv_ssthresh << "\n";
     }
 }
 

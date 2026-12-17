@@ -4,7 +4,8 @@ locked (TcpSocket::setReceiveBufferSize()), and an application that does not
 read. A locked buffer offers at most its free space at the truesize ratio of
 the received segments: a 9000-byte segment costs 12520 bytes, so the ratio is
 184/256. The offer is also at most the window that auto-tuning reached, up to
-the clamp of half the buffer, 45000 bytes. As in Linux (__tcp_select_window()),
+the clamp, which the first segment moves from half the buffer to the buffer at
+the measured ratio, 64687 bytes, as Linux. As in Linux (__tcp_select_window()),
 the unread data count through the buffer, and not a second time against the
 auto-tuned window. The connection has no window scaling, so the server offers
 multiples of the MSS and never moves the right edge back, as Linux, and the
@@ -14,10 +15,10 @@ still open, so the edge stays there; after seven segments, the free space
 (1696 bytes) is less than one MSS. So the server takes 63000 bytes before it
 offers a zero window. With the unread data counted against the auto-tuned
 window too, B003 would offer 27000 and the edge would stay at 45001; without
-the rounding, B004 would move the edge by 1691 bytes. Linux moves the clamp at
-the first segment to the buffer at the measured ratio, 64687 bytes, where the
-model keeps half the buffer; the free space at the ratio limits the offers
-before either clamp, so the offers are those of Linux.
+the rounding, B004 would move the edge by 1691 bytes. The clamp, 64687 bytes,
+fits the window field without window scaling, so the bound of 65535 bytes that
+the model keeps and that Linux does not apply after the SYN (Tcp.ned:505) makes
+no difference, and the offers are those of Linux.
 
 %inifile: omnetpp.ini
 [General]
@@ -61,9 +62,11 @@ while($sor = <FILE>)
 %# half the full space and less than one MSS or 1/16 of the buffer at the ratio (tcp_output.c:3348-3367); and never
 %# less than the window still open (tcp_output.c:309-313). The free space is (90000 - n * 12520) * 184 / 256 after n
 %# segments (tcp_space(), include/net/tcp.h:1764-1768). Auto-tuning grows the offer by max(2 * MSS, 2 * the length) =
-%# 18000 for each segment (Tcp.ned:505; tcp_input.c:706-726), up to the clamp of 45000: 38000, then 45000.
+%# 18000 for each segment, up to the clamp and the free space (Tcp.ned:505; tcp_input.c:706-726). A003 moves the clamp
+%# to the buffer at the ratio, 90000 * 184 / 256 = 64687 (tcp_input.c:244-258), so the offer grows to 38000, then to
+%# the free space after A004, 46690.
 %#   B002: free 55688, so 38000; the window 20000 of B001 is more than one MSS below it: 36000, the edge 45001.
-%#   B003: free 46690, so 45000; the window 36000 is one MSS below it: 45000, the edge 63001.
+%#   B003: free 46690, so 46690; the window 36000 is more than one MSS below it: 45000, the edge 63001.
 %#   B004 to B007: free 37691, 28692, 19693, 10695; each rounds down to the window still open, so the edge stays.
 %#   B008, after seven segments: free 1696, less than one MSS and less than half the full space: 0 at 63001.
 %# The client starts with one segment (tcp-scenario.ini) and grows cwnd by one MSS per ACK (RFC 5681 section 3.1,

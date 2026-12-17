@@ -7,18 +7,22 @@ A008, so A009 and A010 wait as out-of-order data until the retransmission
 A011. The application of the server reads 0.5 ms after each arrival of
 in-order data and its ACK, as a Linux reader that waits in recv() reads after
 the ACK, so one segment is unread at each ACK before the loss. A 1000-byte
-segment costs 2280 bytes, so the ratio of payload to truesize is 112/256. The
-receive space is the first offer, 8000 bytes. Each out-of-order segment grows
-the buffer of the connection, which the application owns, to the window of
-twice the receive space and the out-of-order span, at the payload ratio:
-41142 and 43428 bytes for the spans 2000 and 3000; STATUS reports 43428 before
-the retransmission fills the hole. The application then reads 9000 bytes in one
-receive RTT, more than the space, so Dynamic Right-Sizing grows the buffer to
-the window 2 * 9000 + 2 * 18000 * 1000/8000 = 22500, 51428 bytes. STATUS
-reports the buffer (skRcvbuf): 8000 before the data, 43428 with the
-out-of-order data, 51428 at the end. A buffer that grows only when its memory
-outgrows it (tcp_clamp_window()) would still be 8000 at the second STATUS, and
-a growth without the out-of-order span would give 36571.
+segment costs 2280 bytes, so the ratio of payload to truesize is 112/256, and
+the first segment moves the clamp of the offer to the buffer at that ratio,
+3500 bytes, and the receive space with it, as Linux (tcp_measure_rcv_mss()).
+Each out-of-order segment grows the buffer of the connection, which the
+application owns, to the window of twice the receive space and the
+out-of-order span, at the payload ratio: 20571 and 22857 bytes for the spans
+2000 and 3000; STATUS reports 22857 before the retransmission fills the hole.
+With SACK, each out-of-order segment also grows the offer, before its own
+charge and before the buffer grows, as Linux: not at A009, whose room is 0, and
+to 5500 at A010. The application then reads 9000 bytes in one receive RTT, more
+than the space of 3500, so Dynamic Right-Sizing grows the buffer to 170448
+bytes. STATUS reports the buffer (skRcvbuf): 8000 before the data, 22857 with
+the out-of-order data, 170448 at the end. A buffer that grows only when its
+memory outgrows it (tcp_clamp_window()) would still be 8000 at the second
+STATUS, a growth without the out-of-order span would give 16000, and a growth
+of the offer after the charge of A009 would offer 5000 in B007.
 
 %inifile: omnetpp.ini
 [General]
@@ -60,31 +64,37 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# Before the loss, one segment is unread at each ACK: the free space at the ratio is (8000 - 2280) * 112/256 = 2502
 %# (include/net/tcp.h:1764-1768), which rounds down to 2000, below the window still open up to 8001 (tcp_output.c:
-%# 3384-3395, 309-313): 7000 to 3000. A009 grows the buffer to (2 * 8000 + 2000) * 256/112 = 41142 and the clamp to
-%# 18000 (tcp_input.c:5496, 927-953), and the offer by 2 * MSS to 10000 (tcp_input.c:706-726); A010 to 43428 and
-%# 12000; the retransmission to 14000.
+%# 3384-3395, 309-313): 7000 to 3000. A003 moved the clamp to 3500, and rcv_ssthresh and the receive space with it
+%# (tcp_input.c:244-258). Each out-of-order segment grows the offer before its charge, up to min(clamp, tcp_space())
+%# (tcp_input.c:5485-5491, 706-726), then the buffer to (2 * 3500 + span) * 256/112 and the clamp to the buffer at
+%# the ratio (tcp_input.c:5495-5496, 927-953):
+%#   A009: room min(3500, 3500) - 3500 = 0; the buffer 20571, the clamp 8999. B007: free (20571 - 2280) * 112/256 =
+%#   8002, at most 3500; the window 3000 is within one MSS of it and stays.
+%#   A010: room min(8999, 8002) - 3500, the offer 5500; the buffer 22857. B008: free 8004, so 5500, rounded: 5000.
+%#   A011 fills the hole: the offer grows to min(9999, (22857 - 3 * 2280) * 112/256 = 7007). B009: 7000.
 %contains: postrun-command(1).out
 [1.015 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 3000
 [1.016 A008] A.1000 > B.2000: A P 5001:6001(1000) ack 501 win 16384 # deleting
 [1.019 A009] A.1000 > B.2000: A P 6001:7001(1000) ack 501 win 16384
-[1.021 B007] A.1000 < B.2000: A 501:501(0) ack 5001 win 10000   Option(s): NOP NOP SACK[6001,7001)
+[1.021 B007] A.1000 < B.2000: A 501:501(0) ack 5001 win 3000   Option(s): NOP NOP SACK[6001,7001)
 [1.022 A010] A.1000 > B.2000: A P 7001:8001(1000) ack 501 win 16384
 [1.023 A011] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384
-[1.024 B008] A.1000 < B.2000: A 501:501(0) ack 5001 win 12000   Option(s): NOP NOP SACK[6001,8001)
-[1.025 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 14000
+[1.024 B008] A.1000 < B.2000: A 501:501(0) ack 5001 win 5000   Option(s): NOP NOP SACK[6001,8001)
+[1.025 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 7000
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 STATUS: skRcvbuf=8000
 %#--------------------------------------------------------------------------------------------------------------
 %# At 1.0235 A009 and A010 have arrived and A011 has not (it arrives at 1.024): the out-of-order span is 3000.
 %contains: stdout
-STATUS: skRcvbuf=43428
+STATUS: skRcvbuf=22857
 %#--------------------------------------------------------------------------------------------------------------
-%# The read at 1.0275 gives 9000 bytes in the receive RTT of the measurement, more than the space of 8000
-%# (tcp_input.c:972-988): the window is 2 * 9000 + 2 * 18000 * 1000/8000 = 22500 (the slow-start rule above 1 ms,
-%# tcp_input.c:927-953), and the buffer 22500 * 256/112 = 51428; the later reads give less than the space of 9000.
+%# The read at 1.0275 gives 9000 bytes in the receive RTT of the measurement, more than the space of 3500
+%# (tcp_input.c:972-988): the window is 2 * 9000 + 2 * 18000 * (9000 - 3500) / 3500 = 74571 (the slow-start rule above
+%# 1 ms, tcp_input.c:927-953), and the buffer 74571 * 256/112 = 170448; the later reads give less than the space of
+%# 9000.
 %contains: stdout
-STATUS: skRcvbuf=51428
+STATUS: skRcvbuf=170448
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

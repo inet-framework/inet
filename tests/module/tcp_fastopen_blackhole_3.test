@@ -22,7 +22,7 @@ cache "should include remote port numbers", rfc7413.txt:544-548), sends its SYN
 without a Fast Open option and without data. The model detects the black hole
 at the first timeout of a Fast Open SYN (Tcp.ned:601;
 TFO_BLACKHOLE_REXMIT_COUNT, TcpConnection.h:46;
-TcpConnectionRcvSegment.cc:2141-2146). Linux detects it only at the third
+TcpConnectionRcvSegment.cc:2142-2147). Linux detects it only at the third
 timeout (tcp_fastopen_active_detect_blackhole(), tcp_fastopen.c:674-688), and
 LinuxTcp turns the detection off, as Linux by default (fastopenBlackholeTimeout
 = 0s, LinuxTcp.ned:94), so the default follows the RFC.
