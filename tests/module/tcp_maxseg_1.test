@@ -1,8 +1,14 @@
 %description:
-Tests TcpSocket::setMaxSeg(), the socket option TCP_MAXSEG. The mss parameter
+Tests TcpSocket::setMaxSeg(), the socket option TCP_MAXSEG, which
+TcpCommand.msg:223-226 defines like Linux rx_opt.user_mss. The mss parameter
 is 1000. The client application sets TCP_MAXSEG to 600 before its open (t=0.2),
 so the SYN announces an MSS of 600 and the data segments carry 600 bytes. At
-t=2 it sets 400 on the open connection, and the later segments carry 400 bytes.
+t=2 it sets 400 on the open connection. Linux only stores this value
+(tcp_sock_set_maxseg(), tcp.c:3833): it limits the MSS at the connect
+(tcp_output.c:4118-4120) and the MSS option of a SYN (tcp_input.c:4519-4520,
+4572-4575), and the sending MSS never exceeds mss_clamp, the MSS of the
+connection setup (tcp_output.c:2058-2062). So the later segments still carry
+600 bytes.
 
 %inifile: omnetpp.ini
 [General]
@@ -35,28 +41,27 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A001: TCP_MAXSEG before the connect sets mss_clamp and the MSS option (tcp_output.c:4118-4120, 4129).
+%# A003-A007: the sending MSS is the smaller of 600 and the MSS option of the server, 1000 (tcp_input.c:4572-4575);
+%# TCP_MAXSEG 400 at t=2 changes nothing (tcp.c:3833 only stores it). At t=3 the connection was idle for more than
+%# the RTO of 1 s, so cwnd restarts at the initial window of one segment (rfc5681.txt:575, 585-587; initialWindow
+%# "rfc2001" of tcp-scenario.ini), and the receiver delays the ACK of the single segment by 200 ms (delayedAckTimeout,
+%# Tcp.ned:515; rfc5681.txt:591-596). PSH goes on the last buffered segment (rfc9293.txt:2486-2490).
 %contains: postrun-command(1).out
 [0.501 A001] A.1000 > B.2000: S 125000:125000(0) win 16384   Option(s): MaxSegSize(600)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.503 B001] A.1000 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize(1000)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.505 A002] A.1000 > B.2000: A 125001:125001(0) ack 125501 win 16384 
+[0.505 A002] A.1000 > B.2000: A 125001:125001(0) ack 125501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A 125001:125601(600) ack 125501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 125501:125501(0) ack 125601 win 16384 
-[1.205 A004] A.1000 > B.2000: A P 125601:126201(600) ack 125501 win 16384 
-[1.407 B003] A.1000 < B.2000: A 125501:125501(0) ack 126201 win 16384 
-[3.001 A005] A.1000 > B.2000: A 126201:126601(400) ack 125501 win 16384 
-[3.203 B004] A.1000 < B.2000: A 125501:125501(0) ack 126601 win 16384 
-[3.205 A006] A.1000 > B.2000: A 126601:127001(400) ack 125501 win 16384 
-[3.205 A007] A.1000 > B.2000: A P 127001:127401(400) ack 125501 win 16384 
-[3.407 B005] A.1000 < B.2000: A 125501:125501(0) ack 127401 win 16384 
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Tcp Header Option MSS(=600) sent
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-TCP_MAXSEG: SMSS is set to 400
+[1.001 A003] A.1000 > B.2000: A 125001:125601(600) ack 125501 win 16384
+[1.203 B002] A.1000 < B.2000: A 125501:125501(0) ack 125601 win 16384
+[1.205 A004] A.1000 > B.2000: A P 125601:126201(600) ack 125501 win 16384
+[1.407 B003] A.1000 < B.2000: A 125501:125501(0) ack 126201 win 16384
+[3.001 A005] A.1000 > B.2000: A 126201:126801(600) ack 125501 win 16384
+[3.203 B004] A.1000 < B.2000: A 125501:125501(0) ack 126801 win 16384
+[3.205 A006] A.1000 > B.2000: A P 126801:127401(600) ack 125501 win 16384
+[3.407 B005] A.1000 < B.2000: A 125501:125501(0) ack 127401 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
