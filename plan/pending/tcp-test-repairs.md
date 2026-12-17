@@ -1080,6 +1080,18 @@ The second session (from 2026-12-09) works on another machine, with other places
     failing tests of the group join their repairs; no fingerprint and no statistical result moves,
     checked with TcpLwip enabled. Then this record. The 10 commits of failing tests of the other
     groups stay on the branch for their repairs.
+  - Group 6 done on 2026-12-17. The user approved the pull request (gate B, "I approve"); no
+    statistics push was needed; it landed through #1732 on 2026-12-17 (16:52 UTC, merge queue), after
+    the push gates (`runs/s9-land6-gates`: both builds; the three project-wide scans as on master;
+    check-source-seals, check-catalog and check-pull-request; the 306 packetdrill wrappers in the
+    image of the CI, 303 PASS and the 3 expected failures; the fingerprint selection with TcpLwip,
+    866 PASS and 0 FAIL, the lwIP runs included) and a green CI. The master version of
+    `tcp_rcvbuf_autotune_1` expects the offer of item 13 (10000) until item 39 replaces the file;
+    item 43 changed the unreleased note `tcp-window-scale-auto.txt`. On master the commits are
+    `99edd8673e` (the record of group 5), `b52dc7fb56` (the comment commit), `373b0ff884` (13),
+    `8ab94cd13d` (14), `ecdbfb92a1` (37), `3b19a5cc99` (39), `f941d50af8` (43) and the plan commit
+    `af2232b7f6`; `git range-diff` shows each equal to the approved commit. Group 6 used about
+    2.1 M tokens. Next: group 7 (ECN, AccECN and DCTCP), which the user chose.
   - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
     2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
     because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
@@ -1131,8 +1143,12 @@ The second session (from 2026-12-09) works on another machine, with other places
     13. F-s3c-1: no receiver SWS avoidance in the window paths that count truesize (MUST-39,
         rfc9293.txt:2274-2276; Linux tcp_output.c:3394-3395; `tcp_socket_rcvbuf_1`,
         `tcp_rcvbuf_truesize_1`, `tcp_rcvbuf_autotune_2`); small.
+        **Repaired** in group 6 of S9: a locked or auto-tuned buffer selects the window as Linux
+        __tcp_select_window() without a shrink (R20.1). Landed through #1732 as `373b0ff884`.
     14. F-s3c-2: `windowShrinkAllowed` shrinks without a window scale (Tcp.ned:503;
         ip-sysctl.rst:1213-1216; new `tcp_rcvbuf_shrink_4`); small.
+        **Repaired** in group 6 of S9: the shrink only with a non-zero window scale. Landed through
+        #1732 as `8ab94cd13d`.
     15. F-s3c-3: snd_max falls at each zero-window probe (TcpConnectionState.msg:144;
         `tcp_snd_max_2`); large, or a `.msg` comment that defines the fall.
         **Repaired** in group 5 of S9 by the comment (R18.1): the fall of the probe octet to SND.UNA
@@ -1280,6 +1296,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         tcp_input.c:277-278, 303-307; __tcp_cleanup_rbuf(), tcp.c:1552-1573; rule D4, decision
         R10.11); the model waits for the ATO (TcpAlgorithmBase.cc:906-926);
         `TcpAdaptiveDelayedAcksLinuxRead` (new); small.
+        **Repaired** in group 6 of S9: an explicit READ that empties the receive queue sends the
+        delayed ACK of a short or pushed segment (R20.4). Landed through #1732 as `ecdbfb92a1`.
     38. F-s6c-2 (found in S6): the RACK timer in ticks is (ceil(d/g)+1) ticks, 16 ms at a delay of 9
         ms, where Linux arms usecs_to_jiffies(delay + 2 ms) and retransmits 12 ms after the second
         duplicate ACK (tcp_recovery.c:107; include/net/tcp.h:165; rule D4);
@@ -1291,6 +1309,9 @@ The second session (from 2026-12-09) works on another machine, with other places
         rule D4); the model keeps the clamp at half the buffer and gives 5000 and 6000 where Linux
         gives 4751 and 4751 (TcpConnectionUtil.cc:1119; TcpConnectionRcvSegment.cc:739-741);
         `tcp_rcvbuf_autotune_1`; small.
+        **Repaired** in group 6 of S9: the clamp at the measured ratio without a floor, at most 65535 <<
+        shift; the offer grows only into the free buffer (R20.2, R20.3). Landed through #1732 as
+        `3b19a5cc99`.
     40. F-s6c-4 (found in S6): Linux wakes a writer only when twice the unsent bytes are below
         TCP_NOTSENT_LOWAT (tcp.c:506-515, 602, 4149; rule D4, decision R10.11); the model wakes at
         once (TcpConnectionEventProc.cc:293; TcpConnectionUtil.cc:1882); `tcp_notsent_lowat_5` (new:
@@ -1311,6 +1332,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         choice free, rfc7323.txt:480-482; rules D2-B and D4); the model takes the smallest exact
         shift, 2 for 131071 where Linux takes 1 (TcpConnectionUtil.cc:3330-3332);
         `TcpWindowScalingFactorAutoBoundary`, `TcpWindowScalingFactorAutoBoundarySynAck`; small.
+        **Repaired** in group 6 of S9: clamp(ilog2(W) - 15, 0, 14) for every class (R20.5). Landed
+        through #1732 as `f941d50af8`.
     44. F-s6c-8 (found in S6): a D-SACK block reports only a duplicate contiguous sequence of data
         (rfc2883.txt:189-190), and a SYN is no data (rule D2-B, against Linux tcp_data_queue(),
         tcp_input.c:5670); the model reports the SYN of a crossing SYN-ACK in a D-SACK block
