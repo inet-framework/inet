@@ -70,6 +70,13 @@ class INET_API ElevationGrid
      * the interpolation needs is missing.
      */
     m getElevation(deg latitude, deg longitude) const;
+
+    /**
+     * Returns the elevation at the given point, interpolated between the four surrounding
+     * samples, or NaN if the grid does not cover the point, or if a sample that the
+     * interpolation needs is missing.
+     */
+    m findElevation(deg latitude, deg longitude) const;
 };
 
 /**

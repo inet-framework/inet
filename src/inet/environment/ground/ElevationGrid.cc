@@ -51,6 +51,16 @@ m ElevationGrid::getElevation(deg latitude, deg longitude) const
 {
     if (!covers(latitude, longitude))
         throw cRuntimeError("The elevation grid does not cover latitude %.9g deg, longitude %.9g deg", latitude.get<deg>(), longitude.get<deg>());
+    m elevation = findElevation(latitude, longitude);
+    if (std::isnan(elevation.get<m>()))
+        throw cRuntimeError("The elevation data has a missing sample at latitude %.9g deg, longitude %.9g deg", latitude.get<deg>(), longitude.get<deg>());
+    return elevation;
+}
+
+m ElevationGrid::findElevation(deg latitude, deg longitude) const
+{
+    if (!covers(latitude, longitude))
+        return m(NaN);
     double row = std::min(std::max((northLatitude - latitude.get<deg>()) / latitudeStep, 0.0), numRows - 1.0);
     double column = std::min(std::max((longitude.get<deg>() - westLongitude) / longitudeStep, 0.0), numColumns - 1.0);
     // the last row and the last column have no neighbor beyond them: use the cell before them
@@ -66,8 +76,6 @@ m ElevationGrid::getElevation(deg latitude, deg longitude) const
     for (int i = 0; i < 4; i++)
         if (weights[i] != 0)
             elevation += weights[i] * cell[offsets[i]];
-    if (std::isnan(elevation))
-        throw cRuntimeError("The elevation data has a missing sample at latitude %.9g deg, longitude %.9g deg", latitude.get<deg>(), longitude.get<deg>());
     return m(elevation);
 }
 

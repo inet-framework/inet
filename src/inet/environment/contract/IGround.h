@@ -26,12 +26,15 @@ class INET_API IGround
      * The projection might alter only the Z coordinate in simple cases, or it might
      * alter all coordinates in case of a large scene on a globe model, or a scene
      * placed at an angle above the ground (using a IGeographicCoordinateSystem).
+     * Where the ground has no data (see getCoverage()), all components of the result
+     * are NaN.
      */
     virtual Coord computeGroundProjection(const Coord& position) const = 0;
 
     /**
      * Returns a unit length vector that is locally perpendicular to the ground at "position",
-     * pointing up. If such vector cannot be determined, all components of the result are NaN.
+     * pointing up. Where the ground has no data (see getCoverage()), or if such vector
+     * cannot be determined, all components of the result are NaN.
      * The point given by "position" does not have to be on the ground. If necessary, it is
      * first projected to the ground internally by the implementation.
      */
@@ -54,7 +57,9 @@ class INET_API IGround
      * has no data. Inside a region, it may still lack data at some points, such as the
      * missing samples of an elevation file. A ground without bounds returns one rectangle
      * whose corners have infinite x and y coordinates. The edges of the regions are subject
-     * to rounding errors.
+     * to rounding errors, so a position near an edge may fall on either side of it; a caller
+     * that samples the ground there checks for the NaN results of computeGroundProjection()
+     * and computeGroundNormal(), which tell exactly where the ground has data.
      */
     virtual const std::vector<Polygon>& getCoverage() const = 0;
 };

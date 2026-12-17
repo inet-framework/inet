@@ -56,9 +56,17 @@ Ptr<const IReceptionPathLoss> TwoRayGroundReflection::computeReceptionPathLoss(c
     auto recepiverPosition = arrival->getStartPosition();
     mps propagationSpeed = radioMedium->getPropagation()->getPropagationSpeed();
     m distance = m(recepiverPosition.distance(transmitterPosition));
-    m transmitterAltitude = m(transmitterPosition.distance(physicalEnvironment->getGround()->computeGroundProjection(transmitterPosition)));
-    m receiverAltitude = m(recepiverPosition.distance(physicalEnvironment->getGround()->computeGroundProjection(recepiverPosition)));
+    m transmitterAltitude = m(transmitterPosition.distance(computeGroundProjection(transmitterPosition)));
+    m receiverAltitude = m(recepiverPosition.distance(computeGroundProjection(recepiverPosition)));
     return makeShared<ReceptionPathLoss>(this, propagationSpeed, distance, transmitterAltitude, receiverAltitude);
+}
+
+Coord TwoRayGroundReflection::computeGroundProjection(const Coord& position) const
+{
+    Coord groundPosition = physicalEnvironment->getGround()->computeGroundProjection(position);
+    if (groundPosition.isUnspecified())
+        throw cRuntimeError("The ground has no data under the antenna at %s, so the antenna height above the ground is unknown", position.str().c_str());
+    return groundPosition;
 }
 
 double TwoRayGroundReflection::computeTwoRayGroundReflection(mps propagationSpeed, Hz frequency, m distance, m transmitterAltitude, m receiverAltitude) const

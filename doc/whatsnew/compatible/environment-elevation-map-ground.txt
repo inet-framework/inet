@@ -5,4 +5,4 @@ The new ElevationMapGround module is a ground model whose surface comes from ele
   *.physicalEnvironment.ground.typename = "ElevationMapGround"
   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt", "N47E019.hgt"]
 
-The data of each file is kept at its own resolution, and the elevation between its samples is interpolated. A position that no file covers is an error. Network nodes are not placed on the terrain automatically: a mobility model still gives each node its altitude.
+The data of each file is kept at its own resolution, and the elevation between its samples is interpolated. Where no file covers a position, the projection and the normal of the ground are NaN, and a model that needs the terrain there, such as a terrain path loss model or VehicleMobility, stops with an error. Network nodes are not placed on the terrain automatically: a mobility model still gives each node its altitude.

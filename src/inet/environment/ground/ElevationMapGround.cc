@@ -124,10 +124,24 @@ const ElevationGrid& ElevationMapGround::getGrid(deg latitude, deg longitude) co
     throw cRuntimeError("No elevation data file covers latitude %.9g deg, longitude %.9g deg", latitude.get<deg>(), longitude.get<deg>());
 }
 
+m ElevationMapGround::findElevation(deg latitude, deg longitude) const
+{
+    // a point on the border of two grids may have data in the second one only, if the first
+    // one has a missing sample there
+    for (auto& grid : grids) {
+        m elevation = grid.findElevation(latitude, longitude);
+        if (!std::isnan(elevation.get<m>()))
+            return elevation;
+    }
+    return m(NaN);
+}
+
 Coord ElevationMapGround::computeGroundProjection(const Coord& position) const
 {
     auto geographicPosition = coordinateSystem->computeGeographicCoordinate(position);
-    geographicPosition.altitude = getElevation(geographicPosition.latitude, geographicPosition.longitude);
+    geographicPosition.altitude = findElevation(geographicPosition.latitude, geographicPosition.longitude);
+    if (std::isnan(geographicPosition.altitude.get<m>()))
+        return Coord::NIL;
     return coordinateSystem->computeSceneCoordinate(geographicPosition);
 }
 
@@ -136,8 +150,10 @@ Coord ElevationMapGround::computeGroundNormal(const Coord& position) const
     // The normal is perpendicular to the lines from the ground point to two neighbors, one
     // cell to the east (or west) and one cell to the north (or south) of it.
     auto center = coordinateSystem->computeGeographicCoordinate(position);
-    auto& grid = getGrid(center.latitude, center.longitude);
-    center.altitude = grid.getElevation(center.latitude, center.longitude);
+    center.altitude = findElevation(center.latitude, center.longitude);
+    if (std::isnan(center.altitude.get<m>()))
+        return Coord::NIL;
+    auto& grid = *findGrid(center.latitude, center.longitude);
     auto getNeighbor = [&] (deg latitudeStep, deg longitudeStep) {
         bool forward = false;
         for (auto& g : grids)
@@ -145,11 +161,14 @@ Coord ElevationMapGround::computeGroundNormal(const Coord& position) const
                 forward = true;
         deg latitude = forward ? center.latitude + latitudeStep : center.latitude - latitudeStep;
         deg longitude = forward ? center.longitude + longitudeStep : center.longitude - longitudeStep;
-        return coordinateSystem->computeSceneCoordinate(GeoCoord(latitude, longitude, getElevation(latitude, longitude)));
+        return coordinateSystem->computeSceneCoordinate(GeoCoord(latitude, longitude, findElevation(latitude, longitude)));
     };
     Coord a = coordinateSystem->computeSceneCoordinate(center);
     Coord b = getNeighbor(deg(0), grid.getLongitudeStep());
     Coord c = getNeighbor(grid.getLatitudeStep(), deg(0));
+    // a neighbor without data leaves the slope in its direction unknown
+    if (b.isUnspecified() || c.isUnspecified())
+        return Coord::NIL;
     Coord normal = (b - a) % (c - a);
     normal.normalize();
     // The cross product points up or down, depending on which neighbors were used and on

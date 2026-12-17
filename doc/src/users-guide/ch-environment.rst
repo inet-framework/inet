@@ -172,9 +172,11 @@ tells where the scene is on the Earth:
    *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt", "N47E019.hgt"]
 
 The elevation between the samples of a file is interpolated from the
-four surrounding samples. A position that no file covers, and a position
-where the data has a gap, is an error: the model does not assume an
-elevation. The elevations of the files are used as altitudes of the
+four surrounding samples. Where no file covers a position, or where the
+data has a gap, the model does not assume an elevation: a model that
+needs the terrain there, such as a terrain path loss model, a vehicle on
+the ground or the two-ray ground reflection model, stops the simulation
+with an error. The elevations of the files are used as altitudes of the
 coordinate system without any change. Note that network nodes are not
 placed on the terrain automatically: the altitude of a node is the one
 that its mobility model gives it.

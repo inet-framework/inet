@@ -44,6 +44,7 @@ class INET_API VehicleMobility : public MovingMobilityBase
     virtual void orient() override;
 
     virtual void readWaypointsFromFile(const char *fileName);
+    virtual Coord computeGroundProjection(const Coord& position) const;
 
   public:
     virtual double getMaxSpeed() const override { return speed; }

@@ -35,11 +35,9 @@ Coord OsgEarthGround::computeGroundProjection(const Coord& position) const
     double elevation = 0;
     auto geoCoord = coordinateSystem->computeGeographicCoordinate(position);
     bool success = elevationQuery->getElevation(osgEarth::GeoPoint(map->getSRS(), geoCoord.longitude.get<deg>(), geoCoord.latitude.get<deg>()), elevation);
-    if (success)
-        geoCoord.altitude = m(elevation);
-    else {
-        // TODO throw cRuntimeError ?
-    }
+    if (!success)
+        return Coord::NIL; // the map has no elevation data there
+    geoCoord.altitude = m(elevation);
     return coordinateSystem->computeSceneCoordinate(geoCoord);
 }
 

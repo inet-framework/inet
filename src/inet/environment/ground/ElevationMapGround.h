@@ -40,7 +40,7 @@ class INET_API ElevationMapGround : public IGround, public Module
     void computeCoverage();
     const ElevationGrid *findGrid(deg latitude, deg longitude) const;
     const ElevationGrid& getGrid(deg latitude, deg longitude) const;
-    m getElevation(deg latitude, deg longitude) const { return getGrid(latitude, longitude).getElevation(latitude, longitude); }
+    m findElevation(deg latitude, deg longitude) const;
 
   public:
     virtual Coord computeGroundProjection(const Coord& position) const override;
