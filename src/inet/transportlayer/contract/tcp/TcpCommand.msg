@@ -221,9 +221,9 @@ class TcpSetNotsentLowatCommand extends TcpSetOptionCommand
 
 //
 // TCP_MAXSEG (setsockopt SOL_TCP): the application clamps the Maximum Segment
-// Size for this connection. Like Linux's rx_opt.user_mss, it caps both the MSS
-// this host advertises in its SYN/SYN-ACK and the effective sending MSS. -1
-// (default) means "not set". May be sent before connect()/listen().
+// Size for this connection. Like Linux's rx_opt.user_mss, it caps the MSS this
+// host advertises in its SYN/SYN-ACK and the sending MSS of the setup; after the SYN
+// of the peer it changes nothing. -1 (default): "not set". May come before connect()/listen().
 //
 class TcpSetMaxSegCommand extends TcpSetOptionCommand
 {

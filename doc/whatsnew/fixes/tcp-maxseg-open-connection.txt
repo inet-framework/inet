@@ -1,0 +1,3 @@
+TCP_MAXSEG on an open connection keeps the MSS, as Linux
+
+A TCP_MAXSEG command on a connection that already had the SYN of its peer cut the MSS of the connection at once. Linux stores the value and applies it only to the MSS of the setup, which the model's TcpCommand definition follows. Now the command changes the MSS only before the SYN of the peer and later changes nothing. Simulations that set TCP_MAXSEG on an established connection change.

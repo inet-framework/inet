@@ -306,7 +306,17 @@ void TcpConnection::process_OPTIONS(TcpEventCode& event, TcpCommand *tcpCommand,
     }
     else if (auto cmd = dynamic_cast<TcpSetMaxSegCommand *>(tcpCommand)) {
         // TCP_MAXSEG, as Linux: the largest segment that this connection sends; before
-        // the open it also limits the MSS option (configureStateVariables() takes it then)
+        // the open it also limits the MSS option (configureStateVariables() takes it then).
+        // Linux reads it only at the connection setup (mss_clamp, tcp_output.c:4118-4120;
+        // tcp_input.c:4572-4575) and only stores it later (tcp.c:3833), so a connection that
+        // has the SYN of its peer keeps its MSS
+        bool synchronized = state != nullptr && fsm.getState() != TCP_S_INIT && fsm.getState() != TCP_S_LISTEN && fsm.getState() != TCP_S_SYN_SENT;
+        if (synchronized) {
+            EV_DETAIL << "TCP_MAXSEG on an open connection: the MSS stays " << state->snd_mss << "\n";
+            delete tcpCommand;
+            delete msg;
+            return;
+        }
         maxSegSockopt = cmd->getValue();
         if (state != nullptr && maxSegSockopt > 0 && (uint32_t)maxSegSockopt < state->snd_mss) {
             state->snd_mss = maxSegSockopt;

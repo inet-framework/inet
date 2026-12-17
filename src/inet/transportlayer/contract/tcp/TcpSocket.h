@@ -517,8 +517,8 @@ class INET_API TcpSocket : public ISocket
     void setNotsentLowat(int value);
 
     /**
-     * TCP_MAXSEG (setsockopt SOL_TCP): clamp the connection's MSS -- both the MSS
-     * advertised in this host's SYN/SYN-ACK and the effective sending MSS.
+     * TCP_MAXSEG (setsockopt SOL_TCP): clamp the connection's MSS -- both the MSS advertised in this
+     * host's SYN/SYN-ACK and the sending MSS of the setup; after the SYN of the peer it changes nothing.
      */
     void setMaxSeg(int value);
 
