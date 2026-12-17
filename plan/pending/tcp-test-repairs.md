@@ -1092,6 +1092,40 @@ The second session (from 2026-12-09) works on another machine, with other places
     `8ab94cd13d` (14), `ecdbfb92a1` (37), `3b19a5cc99` (39), `f941d50af8` (43) and the plan commit
     `af2232b7f6`; `git range-diff` shows each equal to the approved commit. Group 6 used about
     2.1 M tokens. Next: group 7 (ECN, AccECN and DCTCP), which the user chose.
+  - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27): the preview started on 2026-12-17 after
+    the landing of group 6, as the user agreed (about 1.0 M tokens estimated). One agent makes the
+    preview and a series with one commit for each item (brief `s9g-agent-brief.md`, `runs/s9-g`),
+    with the packetdrill wrappers in the image of the CI before gate A and the selection with
+    TcpLwip enabled; item 17 moves the DCTCP results.
+    The preview (`runs/s9-g/report.md`): the seven failing tests pass; no other test changes its
+    result; packetdrill 303 PASS; item 17 moves `examples/inet/dctcp -c DcTcpIncast` and item 27
+    `dctcp -c TcpRenoIncast` and `redmarker -c TcpSender1`. A new finding with evidence: TcpTahoe,
+    TcpVegas, TcpWestwood and TcpNoCongestionControl negotiate ECN and send ECT(0), but ignore ECE
+    (RFC 3168 section 6.1.2), now finding 61. The user accepted the five recommendations as R21
+    on 2026-12-17 ("Yes"); the preview agent adds R21.1, R21.2 and R21.4. Candidates of group 7
+    without a test: the increment-triggered ACK of AccECN (in the plan before); Linux grows no cwnd on
+    any ACK of its CWR state, up to an ACK above high_seq, and reduces by PRR, where the model cuts at
+    once and grows on later ACKs without ECE (the same with classic ECN, different with AccECN).
+    With R21 the series is `s9g-series` `f061744763` (the parameter `accEcnChangeTriggeredAck`,
+    LinuxTcp "linux", with two tests; DcTcp without growth on ECN-Echo ACKs; `dctcpAlpha` and
+    `dctcpGamma`). Black-box round 1 (packet `s9gr-01`, 4 tests): none OK; the AccECN tests observe
+    their codepoints, and the test of the RFC value sends a third segment after the CE one;
+    TcpConnection.ned documents the signals load and calcLoad; the DcTcp gain tests mark only the
+    first flight, so that a sender with the one-MSS floor of RFC 3168 passes. The series is
+    `21ffba48e5`. Round 2 (`s9gr2-01`): the test of the Linux value OK; the last repairs made as
+    the reviewer gave them (the test of the RFC value marks a second CE segment and sends a fourth;
+    `DcTcpGRfc8257` checks a marked window; the Linux sentences of the gain tests; a `tests:
+    comment:` commit names 1/16 as RFC 8257 does). The series is `509d37f6c5`. The user approved the
+    design and the diff (gate A) on 2026-12-17 ("Yes"), with about 0.2 M tokens more for the
+    landing (group 7 about 1.4 M).
+  - Landing of group 7 (prepared on 2026-12-17, brief `s9g-landing-brief.md`, `runs/s9-land7`): on
+    origin/master, the record of group 6; the `tests: comment:` commit; one commit for each item in
+    the order 11, 17 and 27, each with its tests and release note; the commit of item 17 records the
+    fingerprints of `dctcp -c DcTcpIncast` and pins its statistical test, and the commit of item 27
+    records those of `dctcp -c TcpRenoIncast`, `redmarker -c TcpSender1` and `DcTcpIncast` again and
+    pins their statistical tests, in commits of the repository `statistics`; the three commits of
+    failing tests of the group join their repairs; checked with TcpLwip enabled. Then this record.
+    The 7 commits of failing tests of the other groups stay on the branch for their repairs.
   - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
     2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
     because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
@@ -1490,6 +1524,13 @@ The second session (from 2026-12-09) works on another machine, with other places
         65536 - 1460 (tcp_input.c:764-771); `tcp_linux_defaults_1` sets advertisedWindow to 64240 since
         group 6 (R20.8); no failing test yet; small; the reach in the LinuxTcp tests and in packetdrill is
         not measured.
+    61. F-s9g-1 (found in the preview of group 7 of S9): TcpTahoe, TcpVegas, TcpWestwood and
+        TcpNoCongestionControl negotiate ECN and send ECT(0), but ignore ECE: no cut and no CWR, so each
+        later ACK keeps ECE (cwnd 8000 for TcpTahoe and TcpWestwood, 4000-5000 for TcpVegas, against
+        2000 and CWR on A007 for TcpReno; `runs/s9-g/candidates/ece-ignored-*.out` of the evidence
+        folder); RFC 3168 section 6.1.2; Linux enters CWR for every congestion control
+        (tcp_enter_cwr()); no failing test yet; the repair chooses between a reaction to ECE and no
+        ECN for these classes (R21.5).
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
@@ -1782,6 +1823,20 @@ Settled by the user on 2026-12-09:
      (65536 rounded down to the MSS) and the field 63 at A012. The test sets advertisedWindow to
      64240, so that it pins the values of Linux; the default of LinuxTcp is the new finding 60 of
      S9, for a later group. The user approved about 0.4 M tokens more for group 6 (about 1.9 M).
+
+- **R21 The design of group 7 of S9** (2026-12-17, "Yes"): five recommendations from the preview of
+  the ECN, AccECN and DCTCP repairs (`runs/s9-g/report.md` of the evidence folder).
+  1. Item 11: Tcp sends the change-triggered ACK of RFC 9768 (CE data after a packet that was not
+     CE); a parameter at the end of the Tcp parameter list gives LinuxTcp the rule of Linux (an ACK at
+     once at every change of the codepoint), with two tests and their catalog rows (rule D4).
+  2. Item 27: DcTcp grows no cwnd on an ECN-Echo ACK after its cut either (RFC 8257 section 3.4,
+     RFC 3168, Linux); `DcTcpGOther` and `DcTcpGRfc8257` get a new scenario.
+  3. Item 17: `dctcp_alpha` becomes `dctcpAlpha`, because its msg line changes (NR-MSG-FIELD), and
+     the start value stays at its declaration with its source.
+  4. The stale comment at DcTcpFamilyState.msg:27 is corrected in place in the commit of item 17.
+  5. TcpTahoe, TcpVegas, TcpWestwood and TcpNoCongestionControl negotiate ECN but ignore ECE: the new
+     finding 61 of S9, for a later group. The user approved about 0.2 M tokens more for group 7
+     (about 1.2 M).
 
 No decision is open.
 
