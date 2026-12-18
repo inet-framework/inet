@@ -672,7 +672,7 @@ void TcpConnection::process_STATUS(TcpEventCode& event, TcpCommand *tcpCommand, 
 
     if (auto *baseAlgState = dynamic_cast<TcpAlgorithmBaseStateVariables *>(state)) {
         statusInfo->setBackoff(baseAlgState->rexmit_count);
-        statusInfo->setProbes(baseAlgState->zeroWindowProbesSent);
+        statusInfo->setProbes(baseAlgState->unansweredProbes);
     }
     else {
         statusInfo->setBackoff(UINT_MAX);
