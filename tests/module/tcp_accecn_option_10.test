@@ -55,7 +55,7 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 %#--------------------------------------------------------------------------------------------------------------
 %# The client gets no CE mark, so the ACE field and the options of the server agree, and reading the options changes
 %# no segment. They change only the byte counters of the client, which STATUS prints as Linux tcpi_delivered_e0_bytes,
-%# tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes (tcp.c:4357-4359; TcpCommand.msg:439-448). A client that read
+%# tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes (tcp.c:4357-4359; TcpCommand.msg:442-451). A client that read
 %# the options would count 3000 bytes: the field of the last option, AccECN0(e0b=3001), less the initial value 1 of
 %# the counter (rfc9768.txt:1155-1157, 1781-1788; Linux include/net/tcp.h:1077). The client ignores them: Linux
 %# changes the counters only in tcp_accecn_process_option() (tcp_input.c:420, 452), which returns at once after a

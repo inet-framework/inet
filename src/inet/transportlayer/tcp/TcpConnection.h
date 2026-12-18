@@ -337,7 +337,7 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t getLastRecordBoundaryBefore(uint32_t seq) const;
 
-    /** MSG_ZEROCOPY: notifies the application of each zero-copy SEND whose data went out */
+    /** MSG_ZEROCOPY: notifies the application of each zero-copy SEND, at the end of the SEND */
     virtual void notifyZerocopyCompletions();
 
     /**

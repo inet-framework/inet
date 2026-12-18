@@ -215,6 +215,10 @@ void TcpConnection::process_SEND(TcpEventCode& event, TcpCommand *tcpCommand, cM
     // until the sending brings them below half the mark
     if (state->notsentLowat != (uint32_t)-1 && sendQueue->getBytesAvailable(state->snd_nxt) >= state->notsentLowat)
         state->notsentLowatUpdate = false;
+
+    // MSG_ZEROCOPY: the completion of a zero-copy SEND, after its data went out as far as
+    // the windows let it, as Linux net_zcopy_put() at the end of tcp_sendmsg_locked()
+    notifyZerocopyCompletions();
 }
 
 void TcpConnection::process_READ_REQUEST(TcpEventCode& event, TcpCommand *tcpCommand, cMessage *msg)
