@@ -1,7 +1,8 @@
 %description:
 
-RFC 6582 -- after a retransmission timeout and its go-back, TcpWestwood starts no fast
-retransmit in the same window.
+RFC 6582 -- TcpWestwood starts one fast retransmit in each window: none after a fast retransmit,
+and none after a retransmission timeout and its go-back, while the cumulative acknowledgment does
+not cover more than recover.
 
 RFC 6582 section 4 names the problem: without SACK, a sender can not tell the duplicate
 acknowledgment of a lost segment from the duplicate acknowledgment of a segment that it sent
@@ -9,21 +10,50 @@ again and the receiver already had. So the losses of one window can start severa
 retransmits, and Tahoe, which goes back after a fast retransmit, is the worst case. Its guard is
 the variable recover: at a fast retransmit, recover is the highest sequence number sent, and the
 third duplicate acknowledgment starts a fast retransmit only when the cumulative acknowledgment
-covers more than recover. TcpNewReno has it; TcpTahoe and TcpWestwood test dupacks ==
-dupthresh and nothing else (BD-39 of the defect list).
+covers more than recover. TcpNewReno has it; TcpTahoe and TcpWestwood tested dupacks ==
+dupthresh and nothing else (BD-39 of the defect list); since the repair of BD-39 TcpWestwood
+sets recover at a timeout, and since item 29 of the TCP test repairs at each fast retransmit.
 
 TcpWestwood goes back only after a retransmission timeout: its fast retransmit sends one
-segment and inflates cwnd, as Reno does. The step "Retransmit timeouts" of RFC 6582 section 3.2
-sets recover at a timeout too, so this test checks the timeout. The relay removes six data segments of one window, the
-40th, 42nd, 44th, 46th, 48th and 50th, once each. The duplicate acknowledgments do not repair
-them all, the retransmission timer expires, and TcpWestwood goes back to slow start from the
-first unacknowledged segment: it sends again segments that host B already has. An observer marks
-a fast retransmit: a segment that host A sends again while it holds three duplicates of one
-acknowledgment. Another observer keeps the highest octet that host A has sent at each timeout.
-The guard forbids a fast retransmit after a timeout while the cumulative acknowledgment does not
-cover more than that octet. The run must end with the acknowledgment of all data.
+segment and inflates cwnd, as Reno does. RFC 6582 section 3.2 sets recover in two steps: "Three
+duplicate ACKs" sets it at each fast retransmit, and "Retransmit timeouts" at each timeout
+(rfc6582.txt:243-250, 307-310); this test checks both. The relay removes six data segments of one
+window, the 36th, 42nd, 44th, 46th, 48th and 50th, once each, and the first retransmission of the
+42nd too, and it holds the 43rd, 45th and 47th for 10 ms the first time. The first fast
+retransmit repairs the 36th; host B already has the 37th to the 41st, so its acknowledgment
+jumps by six segments to the lost 42nd. The held segments then reach host B after it, above the
+lost 42nd, so they bring three duplicates of the new acknowledgment while it does not cover more
+than recover. The duplicate acknowledgments do not repair all losses, whatever the sender does with
+the partial acknowledgment of the 36th: a sender that retransmits the 42nd there, as RFC 6582
+does ("retransmit the first unacknowledged segment ... Do not exit the fast recovery
+procedure", rfc6582.txt:287-301), loses that copy, and a sender that waits loses its first copy
+from the timer. No duplicate below recover may start another fast retransmit, so for every
+sender the retransmission timer expires, the backup of RFC 6582 for a lost retransmission
+(rfc6582.txt:370-377). TcpWestwood then goes back to slow start from the first unacknowledged
+segment: it sends again segments that host B already has. An
+observer marks a fast retransmit: a segment that host A sends again when the third duplicate of
+one acknowledgment arrives, not later by the timer. Observers keep the highest
+octet that host A has sent at each fast retransmit and at each timeout, and the last advance of
+the cumulative acknowledgment. The guard forbids a fast retransmit while the cumulative
+acknowledgment does not cover more than that octet, after an advance of more than 4 SMSS. Two
+steps observe the case of the rule: the third duplicate acknowledgment at host A after the first
+fast retransmit and before any timeout, and the third duplicate acknowledgment after a timeout,
+each while the cumulative acknowledgment does not cover more than recover, and each after an
+advance of more than 4 SMSS. The run must end with the acknowledgment of all data.
 
-The scenario runs TcpWestwood without SACK.
+RFC 6582 section 4 lets a sender start a fast retransmit below recover by a heuristic
+(rfc6582.txt:384-387), and it names two. The ACK heuristic of section 4.1 enters fast retransmit
+when the congestion window is more than SMSS and the last advance of the cumulative
+acknowledgment, highest_ack less prev_highest_ack, is at most 4 SMSS (rfc6582.txt:413-428). The
+timestamp heuristic of section 4.2 compares echoed timestamps (rfc6582.txt:402-411, 455-466). So
+the scenario turns the timestamps off, and both steps of the rule come after an advance of more
+than 4 SMSS: six segments at the partial acknowledgment of the 36th, and the jump of the
+acknowledgment over the data that host B already has after the timeout. No heuristic of section 4
+then applies, and the guard leaves a fast retransmit after an advance of at most 4 SMSS alone,
+because the ACK heuristic allows it there.
+
+The scenario runs TcpWestwood without SACK and without timestamps, so a data segment carries
+1460 bytes.
 
 %includes:
 #include <algorithm>
@@ -38,10 +68,15 @@ using namespace inet::protocoltest;
 // What host A has sent and what host B has acknowledged, kept by observers that run beside the
 // ordered steps. The engine offers every event to the running guards first and to the ordered
 // step after them, so a step reads values that already include its own event.
+static long smss = 0;           // the largest data length of host A: SMSS
 static long highestSent = -1;   // one past the highest octet host A has sent
-static long cumulativeAck = -1; // the highest acknowledgment host A has received
+static long cumulativeAck = -1; // the highest acknowledgment host A has received: highest_ack
+static long previousCumulativeAck = -1; // the one before the last advance: prev_highest_ack (rfc6582.txt:415-418)
 static int duplicates = 0;      // consecutive duplicates of cumulativeAck
-static long recoverPoint = -1;  // highestSent at the last timeout: RFC 6582 recover + 1
+static simtime_t duplicateAt;   // the time of the last duplicate
+static long recoverPoint = -1;  // highestSent at the last fast retransmit or timeout: RFC 6582 recover + 1
+static bool recoverOfTimeout = false; // a timeout, not a fast retransmit, set recoverPoint
+static int fastRetransmits = 0; // the fast retransmits that host A started
 static int timeouts = 0;        // the retransmission timeouts of host A
 
 static long fieldOf(const Packet *packet, const char *path)
@@ -72,26 +107,47 @@ static bool recordAck(const MatchContext& context)
     if (ack < 0)
         return false;
     if (ack > cumulativeAck) {
+        previousCumulativeAck = cumulativeAck;
         cumulativeAck = ack;
         duplicates = 0;
     }
-    else if (ack == cumulativeAck && dataLengthOf(packet) == 0)
+    else if (ack == cumulativeAck && dataLengthOf(packet) == 0) {
         duplicates++;
+        duplicateAt = context.event.time;
+    }
     return false;
 }
 
 // Observer: the counter of retransmission timeouts of host A. At each timeout, RFC 6582 sets
-// recover to the highest sequence number sent. Never a match.
+// recover to the highest sequence number sent (step 4, rfc6582.txt:307-310). Never a match.
 static bool recordTimeout(const MatchContext&)
 {
     timeouts++;
     recoverPoint = highestSent;
+    recoverOfTimeout = true;
     return false;
 }
 
-// True for a segment that host A sends again while it holds three duplicates, a fast
-// retransmit, after a timeout and before the cumulative acknowledgment covers more than the
-// highest octet that host A had sent at the timeout. It keeps highestSent for each segment.
+// True when the last advance of the cumulative acknowledgment, highest_ack less
+// prev_highest_ack, is more than 4 SMSS, so that the ACK heuristic of RFC 6582 section 4.1
+// does not enter fast retransmit below recover (rfc6582.txt:422-427).
+static bool advanceAboveFourSmss()
+{
+    return previousCumulativeAck >= 0 && smss > 0 && cumulativeAck - previousCumulativeAck > 4 * smss;
+}
+
+// True for a fast retransmit: a segment that host A sends again when the third duplicate
+// arrives, in the same event ("When the third duplicate ACK is received ... The lost segment
+// starting at SND.UNA MUST be retransmitted", rfc5681.txt:483-487), before the cumulative
+// acknowledgment covers more than the highest octet that host A had sent at the last fast
+// retransmit or timeout. A segment sent again later, by the retransmission timer, is no fast
+// retransmit. RFC 6582 section 4 lets a sender enter fast retransmit below recover by a
+// heuristic (rfc6582.txt:384-387); without timestamps only the ACK heuristic of section 4.1
+// can apply, after an advance of at most 4 SMSS, so only a fast retransmit below recover after
+// a larger advance is a violation. A fast retransmit after a cumulative acknowledgment that
+// covers more than recover sets recover to the highest sequence number sent (step 2,
+// rfc6582.txt:243-250); one by the heuristic leaves it, because step 2 raises recover only
+// when the acknowledgment covers more than it. It keeps highestSent and SMSS for each segment.
 static bool fastRetransmitBeforeRecover(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
@@ -100,14 +156,26 @@ static bool fastRetransmitBeforeRecover(const MatchContext& context)
     long length = dataLengthOf(packet);
     if (length <= 0)
         return false;
+    smss = std::max(smss, length);
     long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
     bool retransmission = sequenceNumber + length <= highestSent;
     highestSent = std::max(highestSent, sequenceNumber + length);
-    if (!retransmission || duplicates != 3 || recoverPoint < 0 || cumulativeAck > recoverPoint)
+    if (!retransmission || duplicates != 3 || context.event.time != duplicateAt)
         return false;
-    EV_INFO << "fast retransmit of " << sequenceNumber << " after a timeout, with the cumulative acknowledgment "
-            << cumulativeAck << ", recover + 1 = " << recoverPoint << "\n";
-    return true;
+    if (recoverPoint >= 0 && cumulativeAck <= recoverPoint) {
+        EV_INFO << "fast retransmit of " << sequenceNumber << " with the cumulative acknowledgment "
+                << cumulativeAck << " after an advance of " << cumulativeAck - previousCumulativeAck
+                << " bytes (4 SMSS = " << 4 * smss << "), recover + 1 = " << recoverPoint << " of a "
+                << (recoverOfTimeout ? "timeout" : "fast retransmit") << "\n";
+        if (advanceAboveFourSmss())
+            return true;
+        fastRetransmits++;  // by the ACK heuristic of section 4.1: recover stays
+        return false;
+    }
+    fastRetransmits++;
+    recoverPoint = highestSent;
+    recoverOfTimeout = false;
+    return false;
 }
 
 static bool atLeastOneTimeout(const MatchContext&)
@@ -115,28 +183,71 @@ static bool atLeastOneTimeout(const MatchContext&)
     return timeouts >= 1;
 }
 
+// The stimulus of the rule after a fast retransmit: the third duplicate of one acknowledgment
+// (rfc5681.txt:178-186) after the first fast retransmit and before any timeout, while the
+// cumulative acknowledgment does not cover more than recover, the highest octet that host A had
+// sent at that fast retransmit (rfc6582.txt:243-250), after an advance of more than 4 SMSS, so
+// that no heuristic of section 4 applies. The observers have already counted this
+// acknowledgment.
+static bool thirdDuplicateBelowRecoverOfFastRetransmit(const MatchContext&)
+{
+    return duplicates == 3 && fastRetransmits >= 1 && timeouts == 0 && !recoverOfTimeout
+        && cumulativeAck <= recoverPoint && advanceAboveFourSmss();
+}
+
+// The stimulus of the rule after a timeout: the third duplicate of one acknowledgment after a
+// timeout, while the cumulative acknowledgment does not cover more than recover, the highest octet
+// that host A had sent at the timeout (rfc6582.txt:307-310), after an advance of more than 4 SMSS.
+static bool thirdDuplicateBelowRecoverOfTimeout(const MatchContext&)
+{
+    return duplicates == 3 && timeouts >= 1 && recoverOfTimeout && cumulativeAck <= recoverPoint
+        && advanceAboveFourSmss();
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc6582_westwood_one_fast_retransmit_per_window")
         // Remove six segments of one window, once each.
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 39 * 1448 && ipv4.totalLengthField > 100B")
-                       .nth(1).drop().describe("the 40th data segment of host A, the first time"))
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 35 * 1460 && ipv4.totalLengthField > 100B")
+                       .nth(1).drop().describe("the 36th data segment of host A, the first time"))
+        // The first retransmission of the 42nd segment is lost too, so that the timer must repair
+        // it for every sender. A sender with the partial-ACK handling of RFC 6582 retransmits it at
+        // the partial ACK of the 36th ("retransmit the first unacknowledged segment",
+        // rfc6582.txt:287-301) and stays in fast recovery, and the duplicate ACKs below recover
+        // start no fast retransmit, so only the retransmit timer, the backup of RFC 6582
+        // (rfc6582.txt:370-377), sends it again. This rule comes first: it counts each send of
+        // the 42nd segment and drops the second; the rule below drops the first.
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 41 * 1448 && ipv4.totalLengthField > 100B")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 41 * 1460 && ipv4.totalLengthField > 100B")
+                       .nth(2).drop().describe("the 42nd data segment of host A, the second time: its first retransmission"))
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 41 * 1460 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the 42nd data segment of host A, the first time"))
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 43 * 1448 && ipv4.totalLengthField > 100B")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 43 * 1460 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the 44th data segment of host A, the first time"))
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 45 * 1448 && ipv4.totalLengthField > 100B")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 45 * 1460 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the 46th data segment of host A, the first time"))
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 47 * 1448 && ipv4.totalLengthField > 100B")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 47 * 1460 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the 48th data segment of host A, the first time"))
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 49 * 1448 && ipv4.totalLengthField > 100B")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 49 * 1460 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the 50th data segment of host A, the first time"))
+        // Hold three segments above the 42nd, so that they arrive after the fast retransmit of the
+        // 36th and its acknowledgment, which stops at the lost 42nd: each brings a duplicate of
+        // that acknowledgment (rfc5681.txt:421-422).
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 42 * 1460 && ipv4.totalLengthField > 100B")
+                       .nth(1).delay(0.01).describe("the 43rd data segment of host A, by 10 ms the first time"))
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 44 * 1460 && ipv4.totalLengthField > 100B")
+                       .nth(1).delay(0.01).describe("the 45th data segment of host A, by 10 ms the first time"))
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {isn} + 1 + 46 * 1460 && ipv4.totalLengthField > 100B")
+                       .nth(1).delay(0.01).describe("the 47th data segment of host A, by 10 ms the first time"))
         .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
                              .filterEvent(recordAck)
                              .describe("every acknowledgment host A receives")
@@ -147,13 +258,23 @@ Define_ProtocolTestProgram()
                              .within(20.0)))
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                              .filterEvent(fastRetransmitBeforeRecover)
-                             .describe("a fast retransmit after a timeout before the cumulative acknowledgment covers more than recover")
+                             .describe("a fast retransmit before the cumulative acknowledgment covers more than recover")
                              .within(20.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000")
+                  .filterEvent(thirdDuplicateBelowRecoverOfFastRetransmit)
+                  .describe("the third duplicate acknowledgment after the first fast retransmit, while the cumulative acknowledgment does not cover more than recover")
+                  .within(20.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000")
+                  .filterEvent(thirdDuplicateBelowRecoverOfTimeout)
+                  .describe("the third duplicate acknowledgment after a timeout, while the cumulative acknowledgment does not cover more than recover")
+                  .within(20.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 300000")
                   .first()
@@ -197,6 +318,9 @@ seed-set = 0
 # TcpWestwood without SACK, the algorithm of BD-39.
 **.tcp.tcpAlgorithmClass = "TcpWestwood"
 **.tcp.sackSupport = false
+# Without timestamps, the timestamp heuristic of RFC 6582 section 4.2 can not apply
+# (rfc6582.txt:402-411, 455-466), and a data segment carries the whole MSS of 1460 bytes.
+**.tcp.timestampSupport = false
 
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
