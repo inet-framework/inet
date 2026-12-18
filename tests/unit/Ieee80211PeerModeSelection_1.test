@@ -35,6 +35,9 @@ class CandidateRateControl : public IRateControl
         return candidate;
     }
     virtual void frameTransmitted(Packet *, int, bool, bool) override {}
+    virtual void frameTransmitted(Packet *, int, int, bool, bool) override {}
+    virtual void rtsFrameTransmissionFailed(Packet *, int, bool) override {}
+    virtual void frameDroppedDueToInternalCollision(Packet *, int) override {}
     virtual void frameReceived(Packet *) override {}
 };
 

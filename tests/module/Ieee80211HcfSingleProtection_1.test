@@ -128,6 +128,11 @@ class SingleRateControl : public IRateControl {
         if (successful) successfulFeedback++;
         else failedFeedback++;
     }
+    void frameTransmitted(Packet *packet, int retryCount, int, bool successful, bool givenUp) override {
+        frameTransmitted(packet, retryCount, successful, givenUp);
+    }
+    void rtsFrameTransmissionFailed(Packet *, int, bool) override {}
+    void frameDroppedDueToInternalCollision(Packet *, int) override {}
     void frameReceived(Packet *) override {}
 };
 class SingleHcf : public Hcf {

@@ -95,6 +95,11 @@ class AdmissionRateControl : public ModeSetListener, public IRateControl {
         if (!successful && dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>()))
             failedDataFeedback++;
     }
+    void frameTransmitted(Packet *packet, int retryCount, int, bool successful, bool givenUp) override {
+        frameTransmitted(packet, retryCount, successful, givenUp);
+    }
+    void rtsFrameTransmissionFailed(Packet *, int, bool) override {}
+    void frameDroppedDueToInternalCollision(Packet *, int) override {}
     void frameReceived(Packet *) override {}
 };
 Define_Module(AdmissionRateControl);
