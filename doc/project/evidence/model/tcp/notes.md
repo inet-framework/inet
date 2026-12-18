@@ -24,7 +24,7 @@ For the nine features of this pass it costs nothing: RFC 9293 collects RFC 793 a
 
 ### PSH follows a parameter, not the SEND call
 
-RFC 9293 MUST-61 binds a sender whose SEND call offers no PUSH flag to set PSH on the last buffered segment. The SEND call of this model offers no such flag. The parameter `pushLastBufferedSegment` sets PSH on the segment after which no queued data waits ([TcpConnectionUtil.cc:1846-1851](../../../../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc#L1846-L1851)), and it is on by default. `pushSegmentsOnWriteBoundary` replaces that rule with the rule of Linux, and with both parameters off the model sets PSH on no segment of a plain stream. The receiver ignores the bit: [TcpConnectionRcvSegment.cc:847](../../../../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc#L847) `// FIXME observe PSH bit`. Urgent data is unsupported, and is a level 5 candidate.
+RFC 9293 MUST-61 binds a sender whose SEND call offers no PUSH flag to set PSH on the last buffered segment. The SEND call of this model offers no such flag. The parameter `pushLastBufferedSegment` sets PSH on the segment after which no queued data waits ([TcpConnectionUtil.cc:1841-1846](../../../../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc#L1841-L1846)), and it is on by default. `pushSegmentsOnWriteBoundary` replaces that rule with the rule of Linux, and with both parameters off the model sets PSH on no segment of a plain stream. The receiver ignores the bit: [TcpConnectionRcvSegment.cc:847](../../../../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc#L847) `// FIXME observe PSH bit`. Urgent data is unsupported, and is a level 5 candidate.
 
 ### The checksum is inserted one layer down
 

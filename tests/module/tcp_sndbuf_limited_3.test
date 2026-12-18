@@ -1,6 +1,6 @@
 %description:
 Tests that the send buffer time (STATUS sndbufLimited, Linux
-tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:460) starts
+tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:463) starts
 when the segment that sends the last unsent data is the only one in flight.
 The application tells TCP when its writer is blocked on the send buffer
 (TcpSocket::setWriterBlocked(), Linux SOCK_NOSPACE; TcpCommand.msg:277-281).

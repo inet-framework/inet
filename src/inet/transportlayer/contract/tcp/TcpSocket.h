@@ -178,7 +178,7 @@ class INET_API TcpSocket : public ISocket
         virtual void socketSendMsgArrived(TcpSocket *socket, TcpCommand *tcpCommand) {}
 
         /**
-         * Notifies that a zerocopy-marked SEND's data has been transmitted
+         * Notifies that TCP is done with the data of a zerocopy-marked SEND
          * (MSG_ZEROCOPY -- see TcpSocket::sendZerocopy()).
          * Default implementation does nothing (backward compatible).
          */
@@ -439,8 +439,8 @@ class INET_API TcpSocket : public ISocket
 
     /**
      * Sends data packet, requesting a zerocopy-style completion notification
-     * (MSG_ZEROCOPY) once this SEND's data has been
-     * transmitted: the callback's socketZerocopyCompletion() (see ICallback)
+     * (MSG_ZEROCOPY) when TCP is done with this SEND's data (TcpZerocopyTag.msg):
+     * the callback's socketZerocopyCompletion() (see ICallback)
      * fires with the id assigned to this SEND -- ids are assigned
      * sequentially per connection starting at 0, mirroring Linux's own
      * SO_ZEROCOPY id assignment, so the caller can predict the id of its own

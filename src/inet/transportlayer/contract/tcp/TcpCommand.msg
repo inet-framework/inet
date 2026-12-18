@@ -52,7 +52,7 @@ enum TcpStatusInd
     TCP_I_SEND_MSG = 11;         // send queue abated, send more messages
     TCP_I_ICMPv4_ERROR = 12;       // ICMPv4 error received (carries ~Icmpv4ErrorInd tag)
     TCP_I_ICMPv6_ERROR = 13;     // ICMPv6 error received (carries ~Icmpv6ErrorInd tag)
-    TCP_I_ZEROCOPY_COMPLETION = 14; // a zerocopy-marked SEND's data has been transmitted (MSG_ZEROCOPY; carries ~TcpZerocopyCompletionInfo)
+    TCP_I_ZEROCOPY_COMPLETION = 14; // TCP is done with the data of a zerocopy-marked SEND: at the end of the SEND, as Linux on a device that copies the data (MSG_ZEROCOPY; carries ~TcpZerocopyCompletionInfo)
 }
 
 //
@@ -304,8 +304,11 @@ class TcpSetCorkCommand extends TcpSetOptionCommand
 //
 // Sent with message kind TCP_I_ZEROCOPY_COMPLETION, in response to a
 // zerocopy-marked SEND (MSG_ZEROCOPY -- see
-// ~TcpSendZerocopyReq/~TcpSocket::sendZerocopy) once that SEND's data has
-// been transmitted.
+// ~TcpSendZerocopyReq/~TcpSocket::sendZerocopy) at the end of that SEND,
+// when its data is in the send buffer, also when the congestion window or the
+// receive window holds the data back. This is the completion of Linux on a
+// device that copies the data (tcp_sendmsg_locked(): zerocopy = 0 without
+// NETIF_F_SG, net_zcopy_put() at the end of the send call).
 //
 // @see ~TcpStatusInd, ~TcpCommandCode, ~ITcp
 //

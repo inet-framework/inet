@@ -1,6 +1,6 @@
 %description:
 Tests that the send buffer time (STATUS sndbufLimited, Linux
-tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:460) does not
+tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:463) does not
 start when the writer becomes blocked after the last transmission. Linux
 starts the time only in tcp_cwnd_validate(), after tcp_write_xmit() sent data
 ("1) just sent some data", tcp_output.c:2190-2200), and in no other place. The

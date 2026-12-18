@@ -71,8 +71,8 @@ sim-time-limit = 3s
 %# ("sysctl_tcp_rmem[1] = 131072", tcp.c:5375); then Dynamic Right-Sizing grows it.
 %contains-regex: stdout
 \[\]: STATUS: skRcvbuf=131072\b
-%# At 1.5 s the server has all 2000000 bytes (bytesReceived, TcpCommand.msg:437-438), and its buffer (skRcvbuf, Linux
-%# SK_MEMINFO_RCVBUF, TcpCommand.msg:429-432) is a number above 131072.
+%# At 1.5 s the server has all 2000000 bytes (bytesReceived, TcpCommand.msg:440-441), and its buffer (skRcvbuf, Linux
+%# SK_MEMINFO_RCVBUF, TcpCommand.msg:432-435) is a number above 131072.
 %contains-regex: stdout
 \[\]: STATUS: [^\n]*\bbytesReceived=2000000\b[^\n]*\n\[\]: STATUS: skRcvbuf=(13107[3-9]|1310[89][0-9]|131[1-9][0-9]{2}|13[2-9][0-9]{3}|1[4-9][0-9]{4}|[2-9][0-9]{5}|[1-9][0-9]{6,})\b
 %#--------------------------------------------------------------------------------------------------------------

@@ -70,7 +70,7 @@ include ../../lib/tcp-scenario.ini
 %# ...and its ACK raises the reordering degree to (4501 - 2001 + 499) / 500 = 5 segments (Linux
 %# tcp_check_sack_reordering(), tcp_input.c:1282-1298). With reordering seen, RACK uses its reordering window whatever
 %# the degree (rfc8985.txt:744-750; Linux tcp_rack_reo_wnd(), tcp_recovery.c:9-20), so no segment shows the degree.
-%# Linux reports it in tcpi_reordering (tcp.c:4240), and the STATUS reply prints it (reordering, TcpCommand.msg:394).
+%# Linux reports it in tcpi_reordering (tcp.c:4240), and the STATUS reply prints it (reordering, TcpCommand.msg:397).
 %# A sender that learns no degree keeps the initial degree of 3 (TCP_FASTRETRANS_THRESH, tcp_ipv4.c:3446; tcp.c:462).
 %# The regex pins the whole line, so a degree of 50 to 59 does not match.
 %contains-regex: stdout
