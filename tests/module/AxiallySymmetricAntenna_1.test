@@ -1,0 +1,102 @@
+%description:
+
+Tests that the axisOfSymmetry parameter of AxiallySymmetricAntenna selects the axis around which the gain pattern is symmetric.
+
+The pattern has a gain of 0 dB (1) at 0 degrees from the axis, 10 dB (10) at 90 degrees and 20 dB (100) at 180 degrees. Each line of the output gives the gain towards the +X, +Y and +Z directions for one axis. The axis "1 1 0" is 45 degrees from both +X and +Y, where the linear interpolation between 1 and 10 gives 5.5; its length is not 1, so it also tests that the axis is normalized.
+
+%file: test.cc
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IAntenna.h"
+
+namespace AxiallySymmetricAntenna_1 {
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+class AntennaTest : public cSimpleModule
+{
+  protected:
+    virtual int numInitStages() const override { return NUM_INIT_STAGES; }
+    virtual void initialize(int stage) override;
+};
+
+Define_Module(AntennaTest);
+
+void AntennaTest::initialize(int stage)
+{
+    if (stage == INITSTAGE_LAST) {
+        for (int i = 0; i < 5; i++) {
+            std::string path = "host[" + std::to_string(i) + "].wlan[0].radio.antenna";
+            cModule *module = getSimulation()->getModuleByPath(path.c_str());
+            auto gain = check_and_cast<IAntenna *>(module)->getGain();
+            EV_INFO << "axis " << module->par("axisOfSymmetry").stringValue() << ":";
+            for (const Coord& direction : {Coord::X_AXIS, Coord::Y_AXIS, Coord::Z_AXIS})
+                EV_INFO << " " << gain->computeGain(Quaternion::rotationFromTo(Coord::X_AXIS, direction));
+            EV_INFO << "\n";
+        }
+    }
+}
+
+}
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple AntennaTest
+{
+}
+
+network Test
+{
+    submodules:
+        radioMedium: Ieee80211ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host[5]: WirelessHost;
+        test: AntennaTest;
+}
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 0s
+ned-path = .;../../../../src
+
+# mobility
+**.mobility.constraintAreaMinX = 0m
+**.mobility.constraintAreaMinY = 0m
+**.mobility.constraintAreaMinZ = 0m
+**.mobility.constraintAreaMaxX = 1000m
+**.mobility.constraintAreaMaxY = 1000m
+**.mobility.constraintAreaMaxZ = 0m
+**.mobility.initFromDisplayString = false
+
+# radio medium
+*.radioMedium.backgroundNoise.power = -110dBm
+
+# antenna
+**.antenna.typename = "AxiallySymmetricAntenna"
+**.antenna.gains = "0 0 90 10 180 20"
+*.host[0].**.antenna.axisOfSymmetry = "x"
+*.host[1].**.antenna.axisOfSymmetry = "y"
+*.host[2].**.antenna.axisOfSymmetry = "z"
+*.host[3].**.antenna.axisOfSymmetry = "-z"
+*.host[4].**.antenna.axisOfSymmetry = "1 1 0"
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+axis x: 1 10 10
+axis y: 10 1 10
+axis z: 10 10 1
+axis -z: 10 10 100
+axis 1 1 0: 5.5 5.5 10
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
