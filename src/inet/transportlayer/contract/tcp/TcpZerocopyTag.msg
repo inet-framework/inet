@@ -22,13 +22,13 @@ namespace inet;
 // models only the completion-notification CONTRACT Linux's MSG_ZEROCOPY
 // exposes to the app (see ~TcpZerocopyCompletionInfo, TCP_I_ZEROCOPY_
 // COMPLETION), not a literal zero-copy send path. So TCP completes as Linux
-// does on a device that copies the data: at the end of the SEND, when its data
-// is in the send buffer, also when the congestion window or the receive window
-// holds the data back. Linux copies the data without NETIF_F_SG
-// (tcp_sendmsg_locked() sets zerocopy = 0) and completes the notification at
-// the end of the send call (net_zcopy_put()). On a device with NETIF_F_SG,
-// Linux completes only when the acknowledged data is freed; INET does not
-// model that case.
+// does on a device that copies the data: at the end of the SEND, also when the
+// congestion window or the receive window holds the data back (without
+// NETIF_F_SG, tcp_sendmsg_locked() sets zerocopy = 0, and net_zcopy_put() ends
+// the send call), but data on a Fast Open SYN when an ACK covers it, because
+// Linux attaches the reference to the buffer of the SYN data (skb_zcopy_set()).
+// On a device with NETIF_F_SG, Linux completes only when the acknowledged data
+// is freed; INET does not model that case.
 //
 // @see ~TcpSocket::sendZerocopy
 //

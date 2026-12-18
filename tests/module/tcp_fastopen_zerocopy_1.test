@@ -1,11 +1,20 @@
 %description:
 Tests MSG_ZEROCOPY with the data of a Fast Open SYN. The client writes 200 bytes
 with zero copy, which go on its SYN (without a cookie, as the server accepts),
-and the SYN-ACK acknowledges them. The application gets the completion at the
-end of its SEND, as Linux on a device that copies the data; the SYN with the
-data leaves in that SEND, so the completion comes before the SYN reaches the
-tester, and no other completion follows. Master completed zero-copy writes only
-in sendSegment(), which never sends this data, so the completion never came.
+and the SYN-ACK acknowledges them. On a device that copies the data, Linux
+completes a SEND at the end of the send call (tcp.c:1154-1157, 1418-1420), but
+not a SEND whose data goes on the SYN: tcp_send_syn_data() copies that data
+into a buffer of the SYN data (tcp_output.c:4235) and attaches the zero-copy
+reference of the SEND to it (skb_zcopy_set(), tcp_output.c:4247), and that
+buffer stays in the retransmission queue (tcp_output.c:4271) until an ACK
+acknowledges the data. Here the SYN-ACK does that, so the application gets its
+only completion after the SYN-ACK reaches the client, and before the ACK of
+the client reaches the tester. The model holds the completion of a SEND whose
+data starts on a Fast Open SYN until an ACK covers the data of the SYN
+(TcpConnectionUtil.cc:2330-2336); the SYN-ACK gives it
+(TcpConnectionRcvSegment.cc:1421). So a completion at the SYN-ACK and one at
+the ACK of the data agree here; tcp_fastopen_zerocopy_2, where the server
+rejects the data, separates them.
 
 %inifile: omnetpp.ini
 [General]
@@ -44,23 +53,24 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# TCP_I_ZEROCOPY_COMPLETION comes at the end of the SEND, as Linux on a device that copies the data
-%# (TcpCommand.msg:55): Linux copies the data without NETIF_F_SG (tcp.c:1154-1157) and completes the notification at
-%# the end of the send call (tcp.c:1418-1420). With MSG_FASTOPEN, the send call sends the SYN with the data itself
-%# (tcp_sendmsg_fastopen(), tcp.c:1180-1184), so the completion comes at t=0, before the tester dumps the SYN 1 ms
-%# later. The ids count the zero-copy SENDs from 0 (TcpZerocopyTag.msg:14-18). The block runs to the end of the run,
-%# so a second completion, for example at the SYN-ACK, fails it.
-%contains: postrun-command(1).out
-cli_app: TCP_I_ZEROCOPY_COMPLETION, id 0
-%# A001 carries all the queued data, so it has PSH: a TCP "MUST set the PSH bit in the last buffered segment" (MUST-61, rfc9293.txt:2486-2490)
-[0.001 A001] A.1000 > B.2000: P S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 201 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-cli_app: TCP_I_ESTABLISHED
-[0.005 A002] A.1000 > B.2000: A 201:201(0) ack 501 win 16384 
-srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[10.000] tcpdump finished, A:2 B:1 segments
+%# With MSG_FASTOPEN, the send call sends the SYN with the data itself (tcp_sendmsg_fastopen(), tcp.c:1074, 1086-1087,
+%# 1180-1184; tcp_output.c:4373), and tcp_send_syn_data() attaches the zero-copy reference of the SEND to the buffer of
+%# the SYN data (tcp_output.c:4247), also on a device that copies the data, where the end of the send call drops its own
+%# reference (tcp.c:1418-1420). That buffer stays in the retransmission queue (tcp_output.c:4271) until the SYN-ACK
+%# B001 acknowledges the data: tcp_ack() (tcp_input.c:6900) frees it in tcp_clean_rtx_queue() (tcp_input.c:3698;
+%# tcp_rtx_queue_unlink_and_free(), include/net/tcp.h:2340-2345), and that drops the last reference. So the block
+%# requires: no completion before B001; the one completion, id 0 (the ids count the zero-copy SENDs from 0,
+%# TcpZerocopyTag.msg:14-18), after B001 and before the ACK A002 of the client reaches the tester; and no other
+%# completion to the end of the run. The order of the completion and the lines of ESTABLISHED at the client is free.
+%# The flags of A001 are not the subject here, so the line accepts each PSH: RFC 9293 MUST-61 asks for PSH on this SYN
+%# (rfc9293.txt:2486-2490), and other tests check it.
+%contains-regex: postrun-command(1).out
+\A((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: (P )?S 0:200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 201 win 16384   Option\(s\): MaxSegSize\(1024\)
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*cli_app: TCP_I_ZEROCOPY_COMPLETION, id 0
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[0\.005 A002\] A\.1000 > B\.2000: A 201:201\(0\) ack 501 win 16384
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[10\.000\] tcpdump finished, A:2 B:1 segments\n\Z
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

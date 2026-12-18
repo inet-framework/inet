@@ -1,0 +1,77 @@
+%description:
+Tests MSG_ZEROCOPY with the data of a Fast Open SYN that the server rejects.
+The client writes 200 bytes with zero copy, which go on its SYN without a
+cookie (fastopenClientNoCookieRequired, Linux TFO_CLIENT_NO_COOKIE,
+tcp_fastopen.c:521). The server requires a valid cookie (fastopenServerEnabled
+without fastopenAcceptWithoutCookie, Tcp.ned:591, 593; Linux without
+TFO_SERVER_COOKIE_NOT_REQD, tcp_fastopen.c:452-460), so it drops the data and
+its SYN-ACK acknowledges only the SYN (RFC 7413 sections 3 and 4.2.2,
+rfc7413.txt:298-299, 684-687). The client sends the data again in its first
+ACK (section 4.2.2, rfc7413.txt:723-724; Linux tcp_rcv_fastopen_synack(),
+tcp_input.c:6769-6779), and the delayed ACK of the server acknowledges it.
+Linux attaches the zero-copy reference of the SEND to the buffer of the SYN data
+(skb_zcopy_set(), tcp_output.c:4247), which stays in the retransmission queue
+(tcp_output.c:4271) when the SYN-ACK leaves the data unacknowledged: it is
+marked lost and sent again (tcp_input.c:6774-6776), and tcp_clean_rtx_queue()
+frees it only at the ACK of the data (tcp_input.c:3698). So the one completion
+comes after that ACK, not at the SYN-ACK. tcp_fastopen_zerocopy_1 has a
+SYN-ACK that acknowledges the data, where the two rules agree; this test
+separates them.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+cmdenv-log-prefix="[%c]: "
+
+sim-time-limit = 10s
+*.cli_app.fastOpen=true
+*.cli_app.tSend=0s
+*.cli_app.sendBytes=200B
+*.cli_app.zerocopy = true
+*.cli_app.logIndications = true
+*.cli_tcp.fastopenClientEnabled = true
+*.cli_tcp.fastopenClientNoCookieRequired = true
+*.srv_tcp.fastopenServerEnabled = true
+
+include ../../lib/defaults.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The tester sees the rejection: A001 carries the 200 bytes on the SYN, B001 acknowledges only the SYN (ack 1, not
+%# 201; rfc7413.txt:298-299), and A002 carries the same 200 bytes again with the ACK of the SYN-ACK
+%# (rfc7413.txt:723-724; tcp_input.c:6769-6779). The server delays its ACK of the data by 200 ms (delayedAckTimeout,
+%# Tcp.ned:515; MUST-40, rfc9293.txt:2326-2328), so B002 acknowledges it, ack 201, at 0.207 at the tester. The block
+%# requires: no completion up to B002, so that neither a completion at the end of the SEND (t=0), nor at the SYN-ACK,
+%# nor at the transmission of A002 passes; the one completion, id 0 (the ids count the zero-copy SENDs from 0,
+%# TcpZerocopyTag.msg:14-18), after B002; and no other completion to the end of the run. The flags of A001 and A002
+%# are not the subject here, so the lines accept each PSH, and the order of the lines of ESTABLISHED is free.
+%contains-regex: postrun-command(1).out
+\A((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: (P )?S 0:200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[0\.005 A002\] A\.1000 > B\.2000: A (P )?1:201\(200\) ack 501 win 16384
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[0\.207 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 201 win 16384
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*cli_app: TCP_I_ZEROCOPY_COMPLETION, id 0
+((?![^\n]*TCP_I_ZEROCOPY_COMPLETION)[^\n]*\n)*\[10\.000\] tcpdump finished, A:2 B:2 segments\n\Z
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

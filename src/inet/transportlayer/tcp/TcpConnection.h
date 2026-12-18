@@ -171,7 +171,7 @@ class INET_API TcpConnection : public SimpleModule
     int socketAdvertisedWindow = -1;
     int socketReceiveBufferSize = -1;
     int socketSynRetries = -1; // the SYN retries of this connection (TcpSocket::setSynRetries()); -1: the parameter
-    // MSG_ZEROCOPY: the pending completions, by the sequence number that ends the data
+    // MSG_ZEROCOPY: the pending completions, by the sequence number that starts the data
     // of each zero-copy SEND, and the id of the next one (per connection from 0, as the
     // ids of Linux SO_ZEROCOPY)
     std::map<uint32_t, uint32_t> zerocopySeqNums;
@@ -337,7 +337,7 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t getLastRecordBoundaryBefore(uint32_t seq) const;
 
-    /** MSG_ZEROCOPY: notifies the application of each zero-copy SEND, at the end of the SEND */
+    /** MSG_ZEROCOPY: notifies the application of each zero-copy SEND at its end, or at the ACK of its Fast Open SYN data */
     virtual void notifyZerocopyCompletions();
 
     /**

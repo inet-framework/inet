@@ -1,0 +1,3 @@
+The zero-copy SEND of Fast Open SYN data completes at the ACK of that data
+
+Linux keeps the zero-copy reference of a SEND whose data goes on a Fast Open SYN with the SYN data until an ACK acknowledges that data, also on a device that copies the data. The model completed such a SEND at its end, with the SYN. Now the completion comes at the ACK of the SYN data. Simulations with Fast Open and zero-copy SENDs change in the times of their completions.
