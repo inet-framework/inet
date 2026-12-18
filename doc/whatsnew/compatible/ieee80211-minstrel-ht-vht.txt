@@ -1,0 +1,3 @@
+Optional Minstrel rate control for 802.11n and 802.11ac
+
+Select MinstrelHtRateControl to adapt HT and VHT rates per peer using normal ACK feedback. The controller probes candidate modes and can choose a different rate on retry. The wireless Minstrel example includes HT and VHT configurations.

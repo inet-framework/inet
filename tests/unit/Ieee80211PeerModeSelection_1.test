@@ -34,6 +34,10 @@ class CandidateRateControl : public IRateControl
         requests++;
         return candidate;
     }
+    virtual const IIeee80211Mode *getRateForFrame(Packet *frame) override
+    {
+        return getRate(frame->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress());
+    }
     virtual void frameTransmitted(Packet *, int, bool, bool) override {}
     virtual void frameTransmitted(Packet *, int, int, bool, bool) override {}
     virtual void rtsFrameTransmissionFailed(Packet *, int, bool) override {}
@@ -345,7 +349,7 @@ for (const char *catalogName : {"n(mixed-2.4Ghz)", "ac"}) {
                 controller.candidate = catalog->getMode(index);
                 auto header = makeShared<Ieee80211DataHeader>();
                 header->setReceiverAddress(peer);
-                Packet packet("candidate");
+                Packet packet("candidate", header);
                 int requestsBefore = controller.requests;
                 const auto *selected = useQos ? qos->computeMode(&packet, header, nullptr) : dcf->computeMode(&packet, header);
                 ASSERT(controller.requests == requestsBefore + 1);
