@@ -12,6 +12,8 @@ server offers a window of two segments, and the client writes four segments at
 1.5 s. The ACK at 1.004 s opens the window, and the last two segments go: the
 time starts then, and it stops at the ACK of all data at 1.008 s. STATUS shows
 0 at 1.003 s, while unsent data waits, 0.002 s at 1.006 s, and 0.004 s at 2 s.
+INET does not ask whether cwnd limits the sender (TcpCommand.msg:282-283);
+here it does not, so Linux and INET agree.
 
 %inifile: omnetpp.ini
 [General]

@@ -1,0 +1,61 @@
+%description:
+Tests that the send buffer time (STATUS sndbufLimited, Linux
+tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:460) does not
+start when the writer becomes blocked after the last transmission. Linux
+starts the time only in tcp_cwnd_validate(), after tcp_write_xmit() sent data
+("1) just sent some data", tcp_output.c:2190-2200), and in no other place. The
+client sends 1000 bytes at 1 s, all in one segment. Its application tells TCP
+at 1.1 s that its writer is blocked on the send buffer
+(TcpSocket::setWriterBlocked(), Linux SOCK_NOSPACE; TcpCommand.msg:277-281),
+and TCP sends nothing after that. The ACK of all data at 1.204 s empties the
+queues. So the time never starts, and STATUS shows 0 at 1.15 s and at 2 s.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+cmdenv-log-prefix="[%c]: "
+
+*.cli_app.sendScript="1.0 1000"
+*.cli_app.writerBlockedScript="1.1 1; 1.5 0"
+*.cli_app.statusRequestScript="1.15,2"
+
+include ../../lib/defaults.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The only data segment leaves at 1.0 s, before the writer is blocked, with PSH on the last buffered segment
+%# (rfc9293.txt:2486-2490). The receiver delays the ACK by 200 ms (delayedAckTimeout, Tcp.ned:515), and the ACK of
+%# all data reaches the client at 1.204 s. The client sends nothing else (A:3 segments).
+%contains: postrun-command(1).out
+[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384
+%contains: postrun-command(1).out
+[2.000] tcpdump finished, A:3 B:2 segments
+%#--------------------------------------------------------------------------------------------------------------
+%# Both replies show 0: no transmission follows the block at 1.1 s (tcp_output.c:2190-2200).
+%contains-regex: stdout
+STATUS: skRcvbuf=0 sndbufLimited=0\n.*STATUS: skRcvbuf=0 sndbufLimited=0\n
+%not-contains: stdout
+sndbufLimited=0.
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

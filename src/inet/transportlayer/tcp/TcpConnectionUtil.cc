@@ -1862,8 +1862,6 @@ uint32_t TcpConnection::sendSegment(uint32_t bytes)
 
     notifyZerocopyCompletions();
 
-    updateSndbufLimitedChrono(); // this segment can have sent the last unsent data
-
     // copy the region of tcpHeader to rexmitQueue; without SACK, the queue
     // still records what is in flight
     rexmitQueue->enqueueSentData(old_snd_nxt, state->snd_nxt);
@@ -1906,10 +1904,13 @@ uint32_t TcpConnection::sendSegment(uint32_t bytes)
     // remember highest seq sent (snd_nxt may be set back on retransmission,
     // but we'll need snd_max to check validity of ACKs -- they must ack
     // something we really sent)
-    if (seqGreater(state->snd_nxt, state->snd_max)) {
+    bool newDataSent = seqGreater(state->snd_nxt, state->snd_max);
+    if (newDataSent) {
         state->snd_max = state->snd_nxt;
         emit(sndMaxSignal, state->snd_max);
     }
+
+    updateSndbufLimitedChrono(newDataSent); // this segment can have sent the last unsent data
 
     // The peak segments in flight in the current window of data, as Linux
     // tcp_cwnd_validate() keeps it: a new window starts when snd_una has passed
@@ -2001,7 +2002,7 @@ void TcpConnection::enqueueSendCommandData(Packet *packet)
         nextZerocopyId++;
     }
 
-    updateSndbufLimitedChrono(); // new unsent data ends a limited interval
+    updateSndbufLimitedChrono(false); // new unsent data ends a limited interval
 }
 
 int TcpConnection::deriveLinuxCaState() const
@@ -3580,14 +3581,18 @@ uint32_t TcpConnection::getTSecr(const Ptr<const TcpHeader>& tcpHeader) const
     return 0;
 }
 
-void TcpConnection::updateSndbufLimitedChrono()
+void TcpConnection::updateSndbufLimitedChrono(bool newDataSent)
 {
-    // as Linux at the end of tcp_write_xmit(): the send buffer limits the sender when
-    // the write queue has no unsent data, but the blocked writer waits for space
+    // as Linux tcp_cwnd_validate() after tcp_write_xmit() sent data (tcp_output.c:2190-2200):
+    // the send buffer limits the sender from a transmission of new data that leaves no
+    // unsent data while the writer is blocked, in ESTABLISHED or CLOSE-WAIT; a block alone
+    // starts nothing. Unlike Linux, INET does not ask whether cwnd limits the sender
+    // (TcpCommand.msg). The time stops when the condition ends.
     if (state == nullptr || sendQueue == nullptr)
         return;
     bool limited = writerBlocked && sendQueue->getBytesAvailable(state->snd_nxt) == 0 && state->snd_una != state->snd_max;
-    if (limited && state->sndbufLimitedStartTime < SIMTIME_ZERO)
+    if (limited && newDataSent && state->sndbufLimitedStartTime < SIMTIME_ZERO
+            && (fsm.getState() == TCP_S_ESTABLISHED || fsm.getState() == TCP_S_CLOSE_WAIT))
         state->sndbufLimitedStartTime = simTime();
     else if (!limited && state->sndbufLimitedStartTime >= SIMTIME_ZERO) {
         state->sndbufLimitedAccumulated += simTime() - state->sndbufLimitedStartTime;
