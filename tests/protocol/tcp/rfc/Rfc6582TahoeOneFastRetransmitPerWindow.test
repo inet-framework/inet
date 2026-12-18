@@ -9,8 +9,8 @@ again and the receiver already had. So the losses of one window can start severa
 retransmits, and Tahoe, which goes back after a fast retransmit, is the worst case. Its guard is
 the variable recover: at a fast retransmit, recover is the highest sequence number sent, and the
 third duplicate acknowledgment starts a fast retransmit only when the cumulative acknowledgment
-covers more than recover. TcpNewReno has it; TcpTahoe and TcpWestwood test dupacks ==
-dupthresh and nothing else (BD-39 of the defect list).
+covers more than recover. TcpNewReno has it; TcpTahoe and TcpWestwood tested dupacks ==
+dupthresh and nothing else before the repair of BD-39 of the defect list.
 
 The relay removes three data segments of one window, the 40th, the 42nd and the 44th, once
 each. The third duplicate acknowledgment starts the first fast retransmit; then TcpTahoe goes
