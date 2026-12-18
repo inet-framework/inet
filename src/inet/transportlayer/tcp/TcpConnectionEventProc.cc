@@ -547,8 +547,11 @@ void TcpConnection::process_STATUS(TcpEventCode& event, TcpCommand *tcpCommand, 
         closedInfo->setSsthresh(UINT_MAX);
         closedInfo->setLost(UINT_MAX);
         closedInfo->setRetrans(UINT_MAX);
-        closedInfo->setBackoff(UINT_MAX);
-        closedInfo->setProbes(UINT_MAX);
+        // a fresh Linux socket has icsk_backoff and icsk_probes_out 0, and the reordering degree
+        // sysctl_tcp_reordering, whose counterpart is dupthresh (tcp.c:462, 4240, 4257-4258)
+        closedInfo->setBackoff(0);
+        closedInfo->setProbes(0);
+        closedInfo->setReordering(tcpMain->par("dupthresh").intValue());
         msg->setControlInfo(closedInfo);
         msg->setKind(TCP_I_STATUS);
         check_and_cast<Message *>(msg)->addTag<SocketInd>()->setSocketId(socketId);
