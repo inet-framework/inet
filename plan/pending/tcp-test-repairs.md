@@ -1166,6 +1166,25 @@ The second session (from 2026-12-09) works on another machine, with other places
     `tcpclientserver -c inet-westwood` and pin its statistical test, in two commits of the repository
     `statistics`; the existing release note of BD-39 changes, and a new note covers parts 2 and 3.
     Then this record. No commit of failing tests is left on the branch.
+  - Group 9 done on 2026-12-18. The user approved the pull request (gate B, "Approved"); the
+    statistics branch `topic/tcp-test-repairs` (`9899ec9190`, `c6c6e54d63`) was pushed first, then
+    the INET branch; the required check "Attribution runs" failed once, because the CI runner could
+    not clone the statistics repository ("fatal: early EOF"), and passed when the lead ran the job
+    again; it landed through #1738 on 2026-12-18 (09:51 UTC, merge queue), after the push gates
+    (`runs/s9-land9-gates`: both builds; the three project-wide scans as on master;
+    check-source-seals, check-catalog and check-pull-request with the pins found; the 306 packetdrill
+    wrappers in the image of the CI, 303 PASS and the 3 expected failures; the fingerprint selection,
+    8 PASS); the workflow of the baselines kept the two statistics commits on its master, with the
+    mark `a1d1866c5f`. On master the commits are `b8461e9626` (the record of group 8), `0a9e9b7f76`
+    (the comment commit), `339bfc27d9`, `65db21b886` and `1c82bdda78` (item 29) and the plan commit
+    `7c76c545c6`; `git range-diff` shows each equal to the approved commit. Group 9 used about 0.8 M
+    tokens.
+  - State of S9 on 2026-12-18: each finding of the list S9 that has a failing test is repaired and
+    landed (49 findings, through #1724 and #1728 to #1738); no commit of failing tests is left on the
+    branch. Left: items 3 to 10 (each needs a test before its repair), the findings 60 (the first
+    window of LinuxTcp) and 61 (classes that negotiate ECN but ignore ECE), which have no failing
+    test yet, and the candidates without a test of each group; item 53 is withdrawn. Next: the choice
+    of the user between these findings and step S10.
     The preview of group 8 (`runs/s9-h/report.md`): the seven failing tests pass; no other test
     changes its result; packetdrill 303 PASS (the tcp_info scripts and the 21 zero-copy scripts
     pass); nothing moves. The user accepted the five recommendations as R23 on 2026-12-18 ("I
@@ -1353,6 +1372,9 @@ The second session (from 2026-12-09) works on another machine, with other places
         (`Rfc6582WestwoodOneFastRetransmitPerWindow`); small (recover at the fast retransmit, as
         TcpTahoe); TcpWestwood has no RFC (Tcp.ned:327-329) and the test has an open OVERSPEC for S7,
         so the user decides between this repair and a test narrowed to the case after a timeout.
+        **Repaired** in group 9 of S9 (R19.4, R22): recover at each fast retransmit, cwnd = ssthresh
+        only at the end of a fast recovery, and the partial ACK of RFC 6582, in three commits. Landed
+        through #1738 as `339bfc27d9`, `65db21b886` and `1c82bdda78`.
     30. F-s5g-1 (found in S5): the HyStart round of TcpCubic does not reset below the low window,
         so a fresh round starts at 16 segments and slow start ends early; Linux resets the round before
         it checks the low window (tcp_cubic.c:389-394, 432-443; `TcpCubicHystartLowWindowLinux`:
