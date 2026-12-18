@@ -88,10 +88,10 @@ void TcpWestwood::processRexmitTimer(TcpEventCode& event)
         return;
 
     // RFC 6582 section 3.2, "Retransmit timeouts": "record the highest sequence number
-    // transmitted in the variable recover", so that the duplicates of the go-back below
-    // start no fast retransmit (section 4). The fast retransmit of Westwood does not go
-    // back, so it leaves recover as it is.
+    // transmitted in the variable recover, and exit the fast recovery procedure if
+    // applicable", so that the duplicates of the go-back start no fast retransmit (section 4)
     state->recover = state->snd_max - 1;
+    state->fastRecovery = false;
 
     // TCP Westwood: congestion control with faster recovery. S. Mascolo, C. Casetti, M. Gerla, S.S. Lee, M. Sanadidi
     // After REXMIT timeout in TCP Westwood: a increases from 1 to 4, in steps of 1 during slow start,
@@ -157,6 +157,8 @@ void TcpWestwood::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     // Same behavior of Reno during fast recovery, slow start and cong. avoidance
 
+    // the first ACK of new data ends the fast recovery (RFC 5681 section 3.2, step 6)
+    state->fastRecovery = false;
     if (state->dupacks >= state->dupthresh) {
         //
         // Perform Fast Recovery: set cwnd to ssthresh (deflating the window).
@@ -235,17 +237,34 @@ void TcpWestwood::receivedDuplicateAck()
         recalculateBWE(cumul_ack);
     } // Closes if w_sendtime != nullptr
 
-    // RFC 6582 section 4: after a timeout, the go-back sends again segments that the
-    // receiver can have, and their duplicates must start no fast retransmit and no fast
-    // recovery. As in Rfc6582Recovery, the duplicates count only when the cumulative ACK
-    // "covers more than recover" (section 3.2, step 2).
-    if (state->dupacks >= state->dupthresh && !seqGreater(state->snd_una - 1, state->recover)) {
-        EV_DETAIL << "Westwood on dupAcks >= DUPTHRESH(=" << state->dupthresh << "): the cumulative ACK does not cover more than recover=" << state->recover << ", no Fast Retransmit and no Fast Recovery\n";
+    // Behavior like Reno: in the fast recovery, each further duplicate ACK inflates cwnd by
+    // SMSS (RFC 5681 section 3.2, step 4), and starts no fast retransmit
+    if (state->fastRecovery) {
+        state->snd_cwnd += state->snd_mss;
+        EV_DETAIL << "Westwood in Fast Recovery: inflating cwnd by SMSS, new cwnd=" << state->snd_cwnd << "\n";
+        conn->emit(cwndSignal, state->snd_cwnd);
+        sendData(false);
+        return;
+    }
+
+    // RFC 6582 section 3.2, step 2: as in Rfc6582Recovery, the third duplicate ACK starts a
+    // fast retransmit and a fast recovery only when the cumulative ACK "covers more than
+    // recover", so that the losses of one window start one (section 1), and the duplicates
+    // of the go-back after a timeout none (section 4).
+    if (state->dupacks == state->dupthresh && !seqGreater(state->snd_una - 1, state->recover)) {
+        EV_DETAIL << "Westwood on dupAcks == DUPTHRESH(=" << state->dupthresh << "): the cumulative ACK does not cover more than recover=" << state->recover << ", no Fast Retransmit and no Fast Recovery\n";
         return;
     }
 
     if (state->dupacks == state->dupthresh) {
         EV_DETAIL << "Westwood on dupAcks == DUPTHRESH(=" << state->dupthresh << ": Faster Retransmit \n";
+
+        // RFC 6582 section 3.2, step 2: "the value of recover is incremented to the value of
+        // the highest sequence number transmitted by the TCP so far"; Linux sets high_seq at
+        // each entry into recovery, for every congestion control (tcp_init_cwnd_reduction())
+        state->recover = state->snd_max - 1;
+        state->fastRecovery = true;
+        EV_DETAIL << "Westwood: set recover=" << state->recover << "\n";
 
         // TCP Westwood: congestion control with faster recovery. S. Mascolo, C. Casetti, M. Gerla, S.S. Lee, M. Sanadidi
         // During the cong. avoidance phase we are probing for extra available bandwidth.
@@ -293,16 +312,6 @@ void TcpWestwood::receivedDuplicateAck()
         // for the REXMIT timer to expire
         restartRexmitTimer();
         conn->retransmitOneSegment(false);
-
-        sendData(false);
-    }
-    // Behavior like Reno:
-    else if (state->dupacks > state->dupthresh) {
-        // Westwood: like Reno
-        state->snd_cwnd += state->snd_mss;
-        EV_DETAIL << "Westwood on dupAcks > DUPTHRESH(=" << state->dupthresh << ": Fast Recovery: inflating cwnd by SMSS, new cwnd=" << state->snd_cwnd << "\n";
-
-        conn->emit(cwndSignal, state->snd_cwnd);
 
         sendData(false);
     }
