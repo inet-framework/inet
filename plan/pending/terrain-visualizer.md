@@ -2,7 +2,7 @@
 
 Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-terrain`, branch `topic/terrain-radio-propagation`, after commit `83d11c2381` ("plan: change: record the resolution of the grid lines of profiles across grids"). It builds on the terrain ground of [terrain-radio-propagation.md](terrain-radio-propagation.md), including its revision 8 (the coverage of a ground and the NaN results of its queries, C11 and C12 there).
 
-Plan revision: 3, 2026-12-17. Revision 3 records the maintainer's decisions on V2 to V9, on the details of section 9.1, on the view of the example and on the shape of the commits, and their implementation (section 10). Revision 2, 2026-12-17: the implementation of T1 to T3 (section 9). Revision 1, 2026-12-17: the proposal.
+Plan revision: 4, 2026-12-18. Revision 4 changes the subject of T2 to the prefix `visualizer`, for the reason that revision 11 of [terrain-radio-propagation.md](terrain-radio-propagation.md) gives: T2 changes several classes and NED types of the visualizer, so the scope `src.visualizer` of its trailer is right and the class name moves into the topic. Revision 3, 2026-12-17: Revision 3 records the maintainer's decisions on V2 to V9, on the details of section 9.1, on the view of the example and on the shape of the commits, and their implementation (section 10). Revision 2, 2026-12-17: the implementation of T1 to T3 (section 9). Revision 1, 2026-12-17: the proposal.
 
 Approval: on 2026-12-17 the maintainer asked for a new plan for the terrain visualizer, separate from the plan of the propagation models, and for its implementation together with the plan, with the visualization added to the existing terrain example. The design follows the discussion of 2026-12-16, where the maintainer chose a canvas visualizer (not OSG), and decided the coverage query and the NaN results of the ground that this visualizer relies on. On 2026-12-17, in a walkthrough of the open decisions, the maintainer decided V2 to V9, changing V2, V3 and V7 from the proposal of revision 1, approved the details of section 9.1, chose the view of the example (section 10.1), decided that the changes are folded into T1 to T3, and asked for the implementation (revision 3). The link profile plot and the other parts that section 3 excludes are not covered.
 
@@ -97,7 +97,7 @@ The group label is `terrain-visualizer`.
 | Commit and proposed subject | Dependencies |
 | --- | --- |
 | T1: `visualizer: add: terrain raster, contour lines and elevation colors` | C11, C12 of the propagation plan |
-| T2: `TerrainCanvasVisualizer: add: canvas visualization of the terrain` | T1 |
+| T2: `visualizer: add: TerrainCanvasVisualizer, canvas visualization of the terrain` | T1 |
 | T3: `examples: change: show the terrain in the terrain example` | T2 |
 
 T1 tests: `tests/unit/TerrainMap_Raster_1.test` (a test ground with a known surface and a hole; the raster's size, steps, elevations, and NaN in the hole), `TerrainMap_Contours_1.test` (a pyramid; the closed line of a level, and no line through the NaN cell), `TerrainMap_Colors_1.test` (the tints at the ends and the middle of the ramp, the automatic interval for a few ranges, the shading of a flat and of a sloped surface), `TerrainMap_Outline_1.test` (squares inside, across and outside a rectangle; the parts of their outlines, with no edge of the rectangle added).
