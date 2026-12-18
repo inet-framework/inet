@@ -199,7 +199,7 @@ MobilityCanvasVisualizer::MobilityVisualization *MobilityCanvasVisualizer::creat
     if (displayPositions) {
         positionFigure = new cOvalFigure("position");
         positionFigure->setTags((std::string("position ") + tags).c_str());
-        positionFigure->setTooltip("This circle represents the current position of the mobility model");
+        positionFigure->setTooltip("Position");
         positionFigure->setZIndex(zIndex);
         positionFigure->setLineColor(positionCircleLineColorSet.getColor(module->getId()));
         positionFigure->setLineWidth(positionCircleLineWidth);
@@ -216,7 +216,7 @@ MobilityCanvasVisualizer::MobilityVisualization *MobilityCanvasVisualizer::creat
         orientationFigure->setZIndex(zIndex);
         orientationBaseFigure = new cOvalFigure("orientationBase");
         orientationBaseFigure->setTags((std::string("orientation ") + tags).c_str());
-        orientationBaseFigure->setTooltip("This ellipse is the base of the 3D orientation cone; it can be filled with a different color depending on whether the cone points up or down");
+        orientationBaseFigure->setTooltip("Base of the orientation cone; its fill color tells whether the cone points up or down");
         orientationBaseFigure->setLineColor(orientationLineColor);
         orientationBaseFigure->setLineStyle(orientationLineStyle);
         orientationBaseFigure->setLineWidth(orientationLineWidth);
@@ -240,7 +240,7 @@ MobilityCanvasVisualizer::MobilityVisualization *MobilityCanvasVisualizer::creat
     if (displayVelocities) {
         velocityFigure = new cLineFigure("velocity");
         velocityFigure->setTags((std::string("velocity ") + tags).c_str());
-        velocityFigure->setTooltip("This arrow represents the current velocity of the mobility model");
+        velocityFigure->setTooltip("Velocity");
         velocityFigure->setZIndex(zIndex);
         velocityFigure->setVisible(false);
         velocityFigure->setEndArrowhead(cFigure::ARROW_SIMPLE);
@@ -274,7 +274,7 @@ void MobilityCanvasVisualizer::extendMovementTrail(const IMobility *mobility, Mo
     if (!visualization->hasLastTrailPosition || dx * dx + dy * dy > 1) {
         cLineFigure *movementLine = new cLineFigure("movementTrail");
         movementLine->setTags((std::string("movement_trail recent_history ") + tags).c_str());
-        movementLine->setTooltip("This line represents the recent movement trail of the mobility model");
+        movementLine->setTooltip("Movement trail");
         // clip the drawn segment to the map area (a no-op when no clip rect is set); the unclipped
         // endpoints are remembered separately so the trail chain stays continuous
         cFigure::Point drawnStart = startPosition, drawnEnd = endPosition;

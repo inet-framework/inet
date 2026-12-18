@@ -59,7 +59,7 @@ const LinkBreakVisualizerBase::LinkBreakVisualization *LinkBreakCanvasVisualizer
     auto receiverPosition = canvasProjection->computeCanvasPoint(getPosition(getContainingNode(receiver)));
     auto figure = new cIconFigure("linkBroken");
     figure->setTags((std::string("link_break ") + tags).c_str());
-    figure->setTooltip("This icon represents a link break between two network nodes");
+    figure->setTooltip("Link break");
     figure->setImageName(icon.substr(0, icon.find_first_of(".")).c_str());
     figure->setTintAmount(iconTintAmount);
     figure->setTintColor(iconTintColor);

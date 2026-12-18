@@ -53,7 +53,7 @@ StatisticVisualizerBase::StatisticVisualization *StatisticCanvasVisualizer::crea
         boxedLabelFigure->setBackgroundColor(backgroundColor);
         boxedLabelFigure->setOpacity(opacity);
         figure = boxedLabelFigure;
-        figure->setTooltip("This label represents the current value of a statistic");
+        figure->setTooltip("Statistic value");
     }
     else {
         cProperty *property = nullptr;
@@ -74,7 +74,7 @@ StatisticVisualizerBase::StatisticVisualization *StatisticCanvasVisualizer::crea
             throw cRuntimeError("Cannot create figure with type: %s", property->getValue("type"));
         figure->parse(property);
         figure->setName("statistic");
-        std::string tooltip = std::string("This figure represents the value of ") + statisticName + " in " + source->getFullPath();
+        std::string tooltip = std::string(statisticName) + " of " + source->getFullPath();
         figure->setTooltip(tooltip.c_str());
     }
     figure->setTags((std::string("statistic ") + tags).c_str());

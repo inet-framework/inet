@@ -68,7 +68,7 @@ const ChannelVisualizerBase::ChannelVisualization *ChannelCanvasVisualizer::crea
 {
     auto figure = new LabeledLineFigure("channel activity");
     figure->setTags((std::string("channel ") + tags).c_str());
-    figure->setTooltip("This arrow represents channel activity between two network nodes");
+    figure->setTooltip("Channel activity");
     auto lineFigure = figure->getLineFigure();
     lineFigure->setEndArrowhead(cFigure::ARROW_BARBED);
     lineFigure->setLineWidth(lineWidth);

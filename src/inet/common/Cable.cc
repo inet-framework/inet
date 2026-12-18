@@ -17,7 +17,7 @@ void Cable::initialize()
     disabledLineStyle = par("disabledLineStyle");
     disabledFigure = new cIconFigure();
     disabledFigure->setTags("disabled cable");
-    disabledFigure->setTooltip("This icon indicates that the cable is disabled, disconnected temporarily.");
+    disabledFigure->setTooltip("Disabled cable");
     disabledFigure->setAnchor(cFigure::ANCHOR_CENTER);
     disabledFigure->setImageName(par("disabledIcon"));
     getParentModule()->getCanvas()->addFigure(disabledFigure);

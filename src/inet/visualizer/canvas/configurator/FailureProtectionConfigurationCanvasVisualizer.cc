@@ -50,7 +50,7 @@ const TreeCanvasVisualizerBase::TreeVisualization *FailureProtectionConfiguratio
     auto treeCanvasVisualization = static_cast<const TreeCanvasVisualization *>(TreeCanvasVisualizerBase::createTreeVisualization(tree));
     for (auto figure : treeCanvasVisualization->figures) {
         figure->setTags((std::string("tsn_stream ") + tags).c_str());
-        figure->setTooltip("This polyline arrow represents a TSN stream");
+        figure->setTooltip("TSN stream");
     }
     for (auto& path : treeCanvasVisualization->paths)
         path.shiftPriority = 3;

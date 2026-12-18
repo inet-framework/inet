@@ -48,7 +48,7 @@ InterfaceTableVisualizerBase::InterfaceVisualization *InterfaceTableCanvasVisual
     if (!displayWiredInterfacesAtConnections || gate == nullptr) {
         figure = new BoxedLabelFigure("networkInterface");
         figure->setTags((std::string("network_interface ") + tags).c_str());
-        figure->setTooltip("This label represents a network interface in a network node");
+        figure->setTooltip("Network interface");
         figure->setAssociatedObject(networkInterface);
         figure->setZIndex(zIndex);
         figure->setFont(font);

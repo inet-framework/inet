@@ -68,7 +68,7 @@ const TracingObstacleLossVisualizerBase::ObstacleLossVisualization *TracingObsta
     if (displayIntersections) {
         intersectionLine = new LabeledLineFigure("intersection");
         intersectionLine->setTags((std::string("obstacle_loss ") + tags).c_str());
-        intersectionLine->setTooltip("This line represents the intersection of a propagating signal and an obstructing physical object.");
+        intersectionLine->setTooltip("Signal path through an obstacle");
         intersectionLine->setStart(canvasProjection->computeCanvasPoint(rotatedIntersection1 + position));
         intersectionLine->setEnd(canvasProjection->computeCanvasPoint(rotatedIntersection2 + position));
         auto lineFigure = intersectionLine->getLineFigure();
@@ -88,7 +88,7 @@ const TracingObstacleLossVisualizerBase::ObstacleLossVisualization *TracingObsta
         Coord normalVisualization2 = normal2 / normal2.length() * intersectionDistance / 10;
         faceNormal1Line = new cLineFigure("normal1");
         faceNormal1Line->setTags((std::string("obstacle_loss face_normal_vector ") + tags).c_str());
-        faceNormal1Line->setTooltip("This line represents the face normal vector at the intersection of a propagating signal and an obstructing physical object.");
+        faceNormal1Line->setTooltip("Face normal of an obstacle");
         faceNormal1Line->setStart(canvasProjection->computeCanvasPoint(rotatedIntersection1 + position));
         faceNormal1Line->setEnd(canvasProjection->computeCanvasPoint(rotatedIntersection1 + position + rotation.rotateVector(normalVisualization1)));
         faceNormal1Line->setLineColor(faceNormalLineColor);
@@ -97,7 +97,7 @@ const TracingObstacleLossVisualizerBase::ObstacleLossVisualization *TracingObsta
         faceNormal1Line->setZoomLineWidth(false);
         faceNormal2Line = new cLineFigure("normal2");
         faceNormal2Line->setTags((std::string("obstacle_loss face_normal_vector ") + tags).c_str());
-        faceNormal2Line->setTooltip("This line represents the face normal vector at the intersection of a propagating signal and an obstructing physical object.");
+        faceNormal2Line->setTooltip("Face normal of an obstacle");
         faceNormal2Line->setStart(canvasProjection->computeCanvasPoint(rotatedIntersection2 + position));
         faceNormal2Line->setEnd(canvasProjection->computeCanvasPoint(rotatedIntersection2 + position + rotation.rotateVector(normalVisualization2)));
         faceNormal2Line->setLineColor(faceNormalLineColor);

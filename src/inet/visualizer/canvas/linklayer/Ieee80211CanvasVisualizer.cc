@@ -76,13 +76,13 @@ Ieee80211VisualizerBase::Ieee80211Visualization *Ieee80211CanvasVisualizer::crea
     labeledIconFigure->setAssociatedObject(networkInterface);
     labeledIconFigure->setZIndex(zIndex);
     auto iconFigure = labeledIconFigure->getIconFigure();
-    iconFigure->setTooltip("This icon represents an IEEE 802.11 association");
+    iconFigure->setTooltip("IEEE 802.11 association");
     iconFigure->setImageName(icon.substr(0, icon.find_first_of(".")).c_str());
     std::hash<std::string> hasher;
     iconFigure->setTintColor(iconColorSet.getColor(hasher(ssid)));
     iconFigure->setTintAmount(1);
     auto labelFigure = labeledIconFigure->getLabelFigure();
-    labelFigure->setTooltip("This label represents the SSID of an IEEE 802.11 association");
+    labelFigure->setTooltip("SSID of an IEEE 802.11 association");
     labelFigure->setFont(labelFont);
     labelFigure->setColor(labelColor);
     labelFigure->setText(ssid.c_str());
