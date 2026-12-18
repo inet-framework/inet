@@ -1156,6 +1156,9 @@ The second session (from 2026-12-09) works on another machine, with other places
     recover check with the flag (44 lines, no tested move), the deflation at the end of a fast
     recovery (7 lines; moves six runs) and the partial ACK (29 lines; moves seven); the series is
     `s9i-series` `b6ce5e7a5b`. Its two tests change one sentence each, so no review round of S9.
+    The user approved the design and the diff of group 9 (gate A) on 2026-12-18 ("I approve"), with
+    about 0.1 M tokens more for the landing (group 9 about 0.8 M); it lands after group 8, with the
+    re-records of the inet-westwood runs at parts 2 and 3 of item 29.
     The preview of group 8 (`runs/s9-h/report.md`): the seven failing tests pass; no other test
     changes its result; packetdrill 303 PASS (the tcp_info scripts and the 21 zero-copy scripts
     pass); nothing moves. The user accepted the five recommendations as R23 on 2026-12-18 ("I
@@ -1176,6 +1179,16 @@ The second session (from 2026-12-09) works on another machine, with other places
     and the citation of `tcp_rcv_space_3` go into the commit of item 23); no fingerprint and no
     statistical result moves, checked with TcpLwip enabled. Then this record. The commit of failing
     tests of group 9 stays on the branch for its repair.
+  - Group 8 done on 2026-12-18. The user approved the pull request (gate B, "Yes"); no statistics
+    push was needed; it landed through #1734 on 2026-12-18 (08:37 UTC, merge queue), after the push
+    gates (`runs/s9-land8-gates`: both builds; the three project-wide scans as on master;
+    check-source-seals, check-catalog and check-pull-request; the 306 packetdrill wrappers in the
+    image of the CI, 303 PASS and the 3 expected failures; the fingerprint selection with TcpLwip,
+    874 PASS and 0 FAIL) and a green CI. On master the commits are `c797d0620a` (the record of
+    group 7), `8db4d8ac69` (the comment commit), `c359ce8e49` (21), `cc35902083` (22), `46eb99f9d9`
+    (23), `d7c743017b` (41), `8659a8539c` (42), `999101fa53` (52) and the plan commit `b239b46573`;
+    `git range-diff` shows each equal to the approved commit. Group 8 used about 1.05 M tokens.
+    Next: the landing of group 9.
   - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
     2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
     because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
@@ -1280,9 +1293,13 @@ The second session (from 2026-12-09) works on another machine, with other places
         (R18.7). Landed through #1731 as `d4e955327c`.
     21. F-s3d-2: the sndbuf-limited time starts at the block and misses a transmission after it
         (Linux tcp_output.c:2176-2200; new `tcp_sndbuf_limited_2`, `_3`); small.
+        **Repaired** in group 8 of S9: the time starts at a transmission of new data that leaves no
+        unsent data (R23.1). Landed through #1734 as `c359ce8e49`.
     22. F-s3d-3: STATUS gives backoff and probes 4294967295 and reordering 0 on a fresh socket,
         where Linux gives 0, 0 and 3 (tcp.c:462, 4225, 4240, 4257-4258; tcp_ipv4.c:3446;
         `tcp_status_2`); small.
+        **Repaired** in group 8 of S9: backoff 0, probes 0, reordering `dupthresh` (R23.2). Landed
+        through #1734 as `cc35902083`.
     23. F-s3d-4: the zerocopy completion comes at the transmission, not at the end of the SEND on
         a copying device (Linux tcp.c:1154-1157, 1418-1420; `tcp_zerocopy_1`); small.
         The failing commit of `tcp_zerocopy_1` adds 3 lines to TcpCommand.msg after line 308 and
@@ -1290,6 +1307,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         the later lines in `tcp_accecn_option_10`, `tcp_reordering_1`, `tcp_sndbuf_limited_1` and
         `tcp_fastopen_zerocopy_1`, which give the numbers of master (found at the landing of S6),
         and in `tcp_rcv_space_3` (skRcvbuf and bytesReceived; found in S8).
+        **Repaired** in group 8 of S9: the completion at the end of the SEND. Landed through #1734 as
+        `46eb99f9d9`.
     24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
         tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
         **Repaired** in group 2 of S9: no raise when no data was outstanding before the ACK.
@@ -1413,10 +1432,14 @@ The second session (from 2026-12-09) works on another machine, with other places
         SACK at a timeout (tcp.c:4290; tcp_input.c:2524-2551; TcpCommand.msg:389; rule D4); the
         model reports 4294967295 without SACK (TcpConnectionEventProc.cc:634-642), though it tracks
         the count; `tcp_info_fields_1` (lost=0 at 0.5 s, lost=4 at 4.2 s); small (two conditions).
+        **Repaired** in group 8 of S9: lost without SACK; `tcp_status_2` expects lost=0 (R19.2).
+        Landed through #1734 as `d7c743017b`.
     42. F-s6c-6 (found in S6): STATUS probes is icsk_probes_out, the count of unanswered probes,
         which each acceptable ACK resets (tcp.c:4257; tcp_input.c:4364; rule D4); the model counts
         all probes and gives 1, 1, 2 where Linux gives 1, 0, 0 (TcpAlgorithmBase.cc:529;
         TcpConnectionEventProc.cc:646); `tcp_info_fields_2`; small.
+        **Repaired** in group 8 of S9: the field `unansweredProbes`, reset by the ACKs that answer the
+        probes (R19.3, R23.3). Landed through #1734 as `8659a8539c`.
     43. F-s6c-7 (found in S6): the automatic window scale of Linux is clamp(ilog2(W)-15, 0, 14),
         with the offer clamped to 65535 shifted by it (tcp_output.c:262-273; RFC 7323 leaves the
         choice free, rfc7323.txt:480-482; rules D2-B and D4); the model takes the smallest exact
@@ -1486,6 +1509,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         tcp_output.c:4271; tcp_ack(), tcp_input.c:6900; tcp_clean_rtx_queue(), tcp_input.c:3698);
         the model completes the SEND at t=0, when the SYN leaves (TcpConnectionUtil.cc:1454-1457);
         `tcp_fastopen_zerocopy_1` (one completion after B001, before A002); small.
+        **Repaired** in group 8 of S9: the completion at the ACK of the SYN data, also when the server
+        rejects it; new test `tcp_fastopen_zerocopy_2` (R23.4). Landed through #1734 as `999101fa53`.
     53. Withdrawn: F-S7-1 (found in S7, withdrawn in round 3 of S7). RFC 9768 asks for the
         handshake encoding only on the ACK of a SYN-ACK "that confirms that the TCP Server supports
         AccECN" (rfc9768.txt:1222-1224) and else for r.cep (rfc9768.txt:1331-1334), but section
