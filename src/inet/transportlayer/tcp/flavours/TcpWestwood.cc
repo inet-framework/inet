@@ -157,9 +157,10 @@ void TcpWestwood::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     // Same behavior of Reno during fast recovery, slow start and cong. avoidance
 
-    // the first ACK of new data ends the fast recovery (RFC 5681 section 3.2, step 6)
-    state->fastRecovery = false;
-    if (state->dupacks >= state->dupthresh) {
+    if (state->fastRecovery) {
+        // RFC 5681 section 3.2, step 6: the first ACK of new data ends the fast recovery, with
+        // cwnd set to ssthresh, the value that the paper of Westwood sets
+        state->fastRecovery = false;
         //
         // Perform Fast Recovery: set cwnd to ssthresh (deflating the window).
         //

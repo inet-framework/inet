@@ -1,0 +1,3 @@
+TcpWestwood sets the window to ssthresh only at the end of a fast recovery
+
+TcpWestwood set the congestion window to ssthresh at each acknowledgment of new data that came after three or more duplicate acknowledgments, also when they had started no fast recovery, for example after a retransmission timeout. RFC 5681 sets the window to ssthresh at the acknowledgment that ends a fast recovery. Now TcpWestwood does so only then, and after a timeout its window grows by slow start. Simulations with TcpWestwood and losses change.
