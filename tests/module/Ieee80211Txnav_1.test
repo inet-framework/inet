@@ -57,7 +57,7 @@ class TxnavRx : public Rx {
 
     using Rx::receiveSignal;
     void receiveSignal(cComponent *source, simsignal_t id, cObject *object, cObject *details) override {
-        if (id == transmissionStartedSignal && source->getParentModule() == networkInterface) {
+        if (id == transmissionStartedSignal && dynamic_cast<physicallayer::IRadio *>(source) == radio.getNullable()) {
             auto transmission = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
             auto packet = transmission->getPacket();
             auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
