@@ -277,10 +277,10 @@ class TcpSetSynRetriesCommand extends TcpSetOptionCommand
 // The application writer's blocked-on-send-buffer state (Linux SOCK_NOSPACE
 // while a blocking write waits in sk_stream_wait_memory). As Linux
 // tcp_cwnd_validate(), the SNDBUF_LIMITED chrono time (tcpi_sndbuf_limited)
-// starts only at a transmission of data while this state is set and the
-// congestion window does not limit the sender, and it stops when the send
-// and retransmission queues are empty. Driven by the application layer, which
-// is where Linux's signal originates too.
+// starts only at a transmission of new data that leaves no unsent data while
+// this state is set; it stops when no data is in flight, new data waits, or
+// the state ends. INET takes each SEND whole, so its flight can fill cwnd where
+// the send buffer of Linux limits it: unlike Linux, it does not check cwnd.
 class TcpSetWriterBlockedCommand extends TcpSetOptionCommand
 {
     bool blocked = false;

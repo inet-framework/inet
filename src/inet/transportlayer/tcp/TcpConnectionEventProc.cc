@@ -304,7 +304,7 @@ void TcpConnection::process_OPTIONS(TcpEventCode& event, TcpCommand *tcpCommand,
     else if (auto cmd = dynamic_cast<TcpSetWriterBlockedCommand *>(tcpCommand)) {
         writerBlocked = cmd->getBlocked();
         EV_DETAIL << "The application writer is " << (writerBlocked ? "blocked on the send buffer" : "not blocked") << "\n";
-        updateSndbufLimitedChrono();
+        updateSndbufLimitedChrono(false); // a block starts nothing, an unblock ends a limited interval
     }
     else if (auto cmd = dynamic_cast<TcpSetMaxSegCommand *>(tcpCommand)) {
         // TCP_MAXSEG, as Linux: the largest segment that this connection sends; before
