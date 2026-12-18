@@ -12,10 +12,22 @@ observably true until a later event catches snd_nxt up, unlike a single-
 segment-outstanding RTO where the retransmission's own sendSegment() call
 clears afterRto again before any external STATUS query could ever observe it.
 
+The field lost follows Linux tcpi_lost, which the STATUS reply bridges
+(TcpCommand.msg:389): tcpi_lost = lost_out (tcp.c:4290), the segments marked
+lost. At the RTO, Linux marks each outstanding segment lost, also without
+SACK (tcp_timeout_mark_lost(), tcp_input.c:2524-2551, from tcp_enter_loss()), and
+the retransmission keeps the mark until an ACK covers the segment. So lost is
+0 at t=0.5, before any data, and 4 at t=4.2, the four segments of the initial
+window, of which one went again.
+
 Falsification: none needed as a separate run -- the two %contains blocks pin
-genuinely different caState/backoff values at the two query times, so a stub
-returning a fixed sentinel regardless of connection state would fail one of
-them.
+genuinely different caState/backoff/lost values at the two query times, so a
+stub returning a fixed sentinel regardless of connection state would fail one
+of them.
+
+The model reports the lost bytes of its retransmission queue in segments, also
+without SACK (TcpConnectionEventProc.cc:659-666), and its timeout marks each
+outstanding segment lost (TcpConnection::markOutstandingLostOnRto()).
 
 %inifile: omnetpp.ini
 [General]
@@ -73,10 +85,10 @@ include ../../lib/tcp-scenario.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
-STATUS: caState=0 backoff=0 lost=4294967295 probes=0 bytesReceived=0
+STATUS: caState=0 backoff=0 lost=0 probes=0 bytesReceived=0
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
-STATUS: caState=4 backoff=1 lost=4294967295 probes=0 bytesReceived=0
+STATUS: caState=4 backoff=1 lost=4 probes=0 bytesReceived=0
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

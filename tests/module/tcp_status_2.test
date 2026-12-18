@@ -5,9 +5,9 @@ Linux struct tcp_info (TcpCommand.msg:389-394), and Linux answers TCP_INFO on
 such a socket with the values of a fresh socket: tcp_get_info() clears the
 reply (tcp.c:4225), reports the state TCP_CLOSE (tcp.c:4229), and copies
 icsk_probes_out and icsk_backoff (tcp.c:4257-4258), which are 0 before any
-transmission. So backoff and probes are 0, and the state is CLOSED. lost has
-the sentinel 4294967295 that TcpCommand.msg:423-426 gives a connection without
-SACK. The AccECN byte counters and the CE packet counter are 0:
+transmission. So backoff and probes are 0, and the state is CLOSED. lost is 0
+too: tcp_get_info() copies lost_out (tcp.c:4290), which no segment has raised
+yet (TcpCommand.msg:423-426). The AccECN byte counters and the CE packet counter are 0:
 tcp_get_info() copies them from the socket (tcp.c:4329, 4357-4359), and a new
 socket starts with zeros (sock.c:2308, 2249-2250). The connection then opens and sends its data as usual. Before, the
 STATUS request stopped the simulation with "connection not open".
@@ -32,8 +32,8 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %# The one reply, at t=0.5. caState 0 is TCP_CA_Open (TcpCommand.msg:415), the state of a fresh Linux socket.
-%# backoff=0 probes=0: icsk_backoff and icsk_probes_out of a fresh socket (tcp.c:4257-4258). lost: the sentinel
-%# without SACK (TcpCommand.msg:426). The other counters are 0, because tcp_get_info() clears the reply (tcp.c:4225)
+%# backoff=0 probes=0: icsk_backoff and icsk_probes_out of a fresh socket (tcp.c:4257-4258). lost=0: lost_out of a
+%# fresh socket (tcp.c:4290; TcpCommand.msg:426). The other counters are 0, because tcp_get_info() clears the reply (tcp.c:4225)
 %# and a fresh socket has no data, no chrono time, no receive RTT and no receive space (tcp.c:4305-4306; skRcvbuf 0
 %# without a configured buffer, TcpCommand.msg:432-435). The state is TCP_CLOSE (tcp.c:4229). INET defines no value of
 %# lastDataRecvTime before the open, so the test leaves it free. The AccECN byte counters deliveredE0Bytes,
@@ -44,7 +44,7 @@ include ../../lib/defaults.ini
 %# which tcp_init_sock() sets to sysctl_tcp_reordering (tcp.c:462), by default TCP_FASTRETRANS_THRESH, 3
 %# (tcp_ipv4.c:3446).
 %contains-regex: stdout
-STATUS: caState=0 backoff=0 lost=4294967295 probes=0 bytesReceived=0 busyTime=0 rwndLimited=0 deliveredBytes=0\nSTATUS: skRcvbuf=0 sndbufLimited=0\nSTATUS: lastDataRecvTime=[^\n]*\nSTATUS: rcvRtt=0 rcvSpace=0\nSTATUS: deliveredE0Bytes=0 deliveredCeBytes=0 deliveredE1Bytes=0 deliveredCePkts=0\nSTATUS: cwnd=[^\n]*\nSTATUS: reordering=3\nSTATUS: state=CLOSED\n
+STATUS: caState=0 backoff=0 lost=0 probes=0 bytesReceived=0 busyTime=0 rwndLimited=0 deliveredBytes=0\nSTATUS: skRcvbuf=0 sndbufLimited=0\nSTATUS: lastDataRecvTime=[^\n]*\nSTATUS: rcvRtt=0 rcvSpace=0\nSTATUS: deliveredE0Bytes=0 deliveredCeBytes=0 deliveredE1Bytes=0 deliveredCePkts=0\nSTATUS: cwnd=[^\n]*\nSTATUS: reordering=3\nSTATUS: state=CLOSED\n
 
 %# the connection opens afterwards
 %contains: stdout

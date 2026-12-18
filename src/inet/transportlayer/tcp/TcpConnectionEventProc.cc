@@ -549,7 +549,7 @@ void TcpConnection::process_STATUS(TcpEventCode& event, TcpCommand *tcpCommand, 
         closedInfo->setRexmitCount(UINT_MAX);
         closedInfo->setNumRtos(UINT_MAX);
         closedInfo->setSsthresh(UINT_MAX);
-        closedInfo->setLost(UINT_MAX);
+        closedInfo->setLost(0); // a fresh Linux socket has lost_out 0 (tcp.c:4290)
         closedInfo->setRetrans(UINT_MAX);
         // a fresh Linux socket has icsk_backoff and icsk_probes_out 0, and the reordering degree
         // sysctl_tcp_reordering, whose counterpart is dupthresh (tcp.c:462, 4240, 4257-4258)
@@ -656,7 +656,11 @@ void TcpConnection::process_STATUS(TcpEventCode& event, TcpCommand *tcpCommand, 
     // Segment counts are approximated from byte totals by rounding UP: Linux
     // counts skbs, and a single retransmitted/lost sub-MSS segment must report 1,
     // not 0.
-    if (state->sack_enabled && rexmitQueue != nullptr && state->snd_mss > 0)
+    // lost, as Linux tcpi_lost = lost_out (tcp.c:4290), also without SACK: a timeout marks
+    // each outstanding segment lost (tcp_timeout_mark_lost()), and a fast retransmit without
+    // SACK the first one (tcp_newreno_mark_lost()), as markOutstandingLostOnRto() and
+    // markHeadLost() do
+    if (rexmitQueue != nullptr && state->snd_mss > 0)
         statusInfo->setLost((rexmitQueue->getLost() + state->snd_mss - 1) / state->snd_mss);
     else
         statusInfo->setLost(UINT_MAX);
