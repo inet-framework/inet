@@ -1159,6 +1159,13 @@ The second session (from 2026-12-09) works on another machine, with other places
     The user approved the design and the diff of group 9 (gate A) on 2026-12-18 ("I approve"), with
     about 0.1 M tokens more for the landing (group 9 about 0.8 M); it lands after group 8, with the
     re-records of the inet-westwood runs at parts 2 and 3 of item 29.
+  - Landing of group 9 (prepared on 2026-12-18, brief `s9i-landing-brief.md`, `runs/s9-land9`): on
+    origin/master, the record of group 8; the `tests: comment:` commit; item 29 in three commits
+    (the recover check, with the commit of the failing test; the deflation at the end of a fast
+    recovery; the partial ACK); the commits of parts 2 and 3 record the fingerprints of
+    `tcpclientserver -c inet-westwood` and pin its statistical test, in two commits of the repository
+    `statistics`; the existing release note of BD-39 changes, and a new note covers parts 2 and 3.
+    Then this record. No commit of failing tests is left on the branch.
     The preview of group 8 (`runs/s9-h/report.md`): the seven failing tests pass; no other test
     changes its result; packetdrill 303 PASS (the tcp_info scripts and the 21 zero-copy scripts
     pass); nothing moves. The user accepted the five recommendations as R23 on 2026-12-18 ("I
