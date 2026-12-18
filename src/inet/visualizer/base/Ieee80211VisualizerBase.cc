@@ -123,8 +123,8 @@ void Ieee80211VisualizerBase::receiveSignal(cComponent *source, simsignal_t sign
 
     if (signal == l2AssociatedSignal) {
         auto networkNode = getContainingNode(check_and_cast<cModule *>(source));
-        if (nodeFilter.matches(networkNode)) {
-            auto networkInterface = check_and_cast<NetworkInterface *>(object);
+        auto networkInterface = check_and_cast<NetworkInterface *>(object);
+        if (nodeFilter.matches(networkNode) && interfaceFilter.matches(networkInterface)) {
             auto apInfo = check_and_cast<inet::ieee80211::Ieee80211MgmtSta::ApInfo *>(details);
             auto ieee80211Visualization = createIeee80211Visualization(networkNode, networkInterface, apInfo->ssid, W(apInfo->rxPower));
             addIeee80211Visualization(ieee80211Visualization);
@@ -132,8 +132,8 @@ void Ieee80211VisualizerBase::receiveSignal(cComponent *source, simsignal_t sign
     }
     else if (signal == l2DisassociatedSignal) {
         auto networkNode = getContainingNode(check_and_cast<cModule *>(source));
-        if (nodeFilter.matches(networkNode)) {
-            auto networkInterface = check_and_cast<NetworkInterface *>(object);
+        auto networkInterface = check_and_cast<NetworkInterface *>(object);
+        if (nodeFilter.matches(networkNode) && interfaceFilter.matches(networkInterface)) {
             auto ieee80211Visualization = getIeee80211Visualization(networkNode, networkInterface);
             if (ieee80211Visualization != nullptr) {
                 removeIeee80211Visualization(ieee80211Visualization);
@@ -143,10 +143,10 @@ void Ieee80211VisualizerBase::receiveSignal(cComponent *source, simsignal_t sign
     }
     else if (signal == l2ApAssociatedSignal) {
         auto networkNode = getContainingNode(check_and_cast<cModule *>(source));
-        if (nodeFilter.matches(networkNode)) {
-            // KLUDGE this is the wrong way to lookup the interface and the ssid
-            auto mgmt = check_and_cast<inet::ieee80211::Ieee80211MgmtAp *>(source);
-            auto networkInterface = getContainingNicModule(mgmt);
+        // KLUDGE this is the wrong way to lookup the interface and the ssid
+        auto mgmt = check_and_cast<inet::ieee80211::Ieee80211MgmtAp *>(source);
+        auto networkInterface = getContainingNicModule(mgmt);
+        if (nodeFilter.matches(networkNode) && interfaceFilter.matches(networkInterface)) {
             auto ieee80211Visualization = getIeee80211Visualization(networkNode, networkInterface);
             if (ieee80211Visualization == nullptr) {
                 auto ieee80211Visualization = createIeee80211Visualization(networkNode, networkInterface, mgmt->par("ssid"), W(NaN));
@@ -156,10 +156,10 @@ void Ieee80211VisualizerBase::receiveSignal(cComponent *source, simsignal_t sign
     }
     else if (signal == l2ApDisassociatedSignal) {
         auto networkNode = getContainingNode(check_and_cast<cModule *>(source));
-        if (nodeFilter.matches(networkNode)) {
-            // KLUDGE this is the wrong way to lookup the interface
-            auto mgmt = check_and_cast<inet::ieee80211::Ieee80211MgmtAp *>(source);
-            auto networkInterface = getContainingNicModule(mgmt);
+        // KLUDGE this is the wrong way to lookup the interface
+        auto mgmt = check_and_cast<inet::ieee80211::Ieee80211MgmtAp *>(source);
+        auto networkInterface = getContainingNicModule(mgmt);
+        if (nodeFilter.matches(networkNode) && interfaceFilter.matches(networkInterface)) {
             auto ieee80211Visualization = getIeee80211Visualization(networkNode, networkInterface);
             if (ieee80211Visualization != nullptr) {
                 removeIeee80211Visualization(ieee80211Visualization);
