@@ -420,14 +420,14 @@ class TcpStatusInfo extends TcpCommand
     // Backoff/retransmit counter: same underlying counter as rexmitCount above (INET
     // does not track Linux's tcpi_backoff and tcpi_retransmits as separate concepts).
     unsigned int backoff;
-    // SACK/RACK-tracked lost bytes (TcpSackRexmitQueue::getTotalAmountOfLostBytes()),
-    // converted to an approximate segment count via integer division by snd_mss -- a
-    // lossy but honest approximation of Linux's tcpi_lost, which counts segments
-    // directly. UINT_MAX if SACK is not enabled on this connection (no loss tracking).
+    // The segments marked lost, as Linux tcpi_lost (lost_out): the lost bytes of the
+    // retransmission queue (TcpSackRexmitQueue::getLost()) in segments of snd_mss, rounded
+    // up. With or without SACK, a timeout marks each outstanding segment lost, and a fast
+    // retransmit without SACK the first one. 0 on a fresh socket.
     unsigned int lost;
     // Retransmitted-and-still-outstanding segments (TcpSackRexmitQueue::getRetrans()),
-    // same segment approximation and UINT_MAX sentinel as `lost` (Linux tcpi_retrans /
-    // retrans_out).
+    // the same segment approximation as `lost`; UINT_MAX if SACK is not enabled on this
+    // connection (Linux tcpi_retrans / retrans_out).
     unsigned int retrans;
     // Linux SK_MEMINFO_RCVBUF (sk->sk_rcvbuf): the live receive-buffer
     // capacity -- receiveBufferSize as configured, grown by windowAutoTuning
