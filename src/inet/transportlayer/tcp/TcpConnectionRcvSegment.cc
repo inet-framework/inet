@@ -1418,6 +1418,7 @@ TcpEventCode TcpConnection::processSegmentInSynSent(Packet *tcpSegment, const Pt
         if (tcpHeader->getAckBit()) {
             state->snd_una = tcpHeader->getAckNo();
             sendQueue->discardUpTo(state->snd_una);
+            notifyZerocopyCompletions(); // the SYN-ACK can acknowledge the data of a Fast Open SYN
 
             rexmitQueue->discardUpTo(state->snd_una);
 
@@ -1841,6 +1842,7 @@ bool TcpConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const Tcp
 
         // acked data no longer needed in send queue
         sendQueue->discardUpTo(discardUpToSeq);
+        notifyZerocopyCompletions(); // the ACK can cover the data of a Fast Open SYN
 
         // TCP_INFO time counters (busy_time): read-only bookkeeping -- if this ACK just
         // caught snd_una up to snd_max with nothing left queued either, the

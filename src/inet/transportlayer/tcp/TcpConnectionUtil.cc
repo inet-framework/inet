@@ -1987,11 +1987,11 @@ void TcpConnection::enqueueSendCommandData(Packet *packet)
         state->pushed_seq = sendQueue->getBufferEndSeq();
     }
 
-    // MSG_ZEROCOPY: the completion of this SEND comes at its end (process_SEND())
+    // MSG_ZEROCOPY: the completion of this SEND comes at its end (process_SEND()), or at the
+    // ACK of its data that goes on a Fast Open SYN (notifyZerocopyCompletions())
     if (zerocopy) {
-        uint32_t endSeq = sendQueue->getBufferEndSeq();
-        zerocopySeqNums[endSeq] = nextZerocopyId;
-        EV_DETAIL << "MSG_ZEROCOPY: completion " << nextZerocopyId << " at sequence number " << endSeq << "\n";
+        zerocopySeqNums[writeStartSeq] = nextZerocopyId;
+        EV_DETAIL << "MSG_ZEROCOPY: completion " << nextZerocopyId << " of the data from sequence number " << writeStartSeq << "\n";
         nextZerocopyId++;
     }
 
@@ -2322,10 +2322,20 @@ void TcpConnection::notifyZerocopyCompletions()
     // with the buffer of the application at the end of the SEND, also when cwnd or the
     // window holds the data back, as Linux on a device that copies the data (a tun
     // device): zerocopy = 0 without NETIF_F_SG, and net_zcopy_put() at the end of the
-    // send call (tcp.c:1154-1157, 1418-1420)
-    while (!zerocopySeqNums.empty()) {
-        uint32_t zerocopyId = zerocopySeqNums.begin()->second;
-        zerocopySeqNums.erase(zerocopySeqNums.begin());
+    // send call (tcp.c:1154-1157, 1418-1420). But a SEND whose data goes on a Fast Open
+    // SYN completes when an ACK covers that data: Linux attaches its reference to the
+    // buffer of the SYN data (skb_zcopy_set(), tcp_output.c:4247), which stays in the
+    // retransmission queue (tcp_output.c:4271) until tcp_clean_rtx_queue() frees it
+    // (tcp_input.c:3698), also when the SYN-ACK leaves the data to a retransmission
+    uint32_t synDataEnd = state->iss + 1 + state->fastopenSynDataLen;
+    bool synDataUnacked = state->fastopenSynDataLen > 0 && seqLess(state->snd_una, synDataEnd);
+    for (auto it = zerocopySeqNums.begin(); it != zerocopySeqNums.end();) {
+        if (synDataUnacked && seqLess(it->first, synDataEnd)) {
+            ++it; // the data of this SEND starts on the SYN
+            continue;
+        }
+        uint32_t zerocopyId = it->second;
+        it = zerocopySeqNums.erase(it);
         EV_INFO << "Notifying app: ZEROCOPY_COMPLETION id=" << zerocopyId << "\n";
         auto *indication = new Indication("ZerocopyCompletion", TCP_I_ZEROCOPY_COMPLETION);
         auto *completionInfo = new TcpZerocopyCompletionInfo();
