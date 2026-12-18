@@ -1139,6 +1139,43 @@ The second session (from 2026-12-09) works on another machine, with other places
     the plan commit `74e0ebafda`; `git range-diff` shows each equal to the approved commit. Group 7
     used about 1.4 M tokens. Next: groups 8 and 9 by R19, and the findings 60 and 61, which have no
     group yet; the choice of the user.
+  - Groups 8 (the reports to the application: items 21, 22, 23, 41, 42 and 52) and 9 (TcpWestwood:
+    item 29): the user chose them on 2026-12-17 ("Yes"; about 1.2 M and 0.4 M tokens estimated),
+    with the two previews at the same time, because they change different files; the landings
+    follow one another. Briefs `s9h-agent-brief.md` (`runs/s9-h`, `wt-s9-h`) and `s9i-agent-brief.md`
+    (`runs/s9-i`, `wt-s9-i`); the design is R19; only the agent of group 8 uses the packetdrill job
+    copy, and the landing of group 9 runs the wrappers.
+    The preview of group 9 (`runs/s9-i/report.md`): the failing test passes; no other test changes
+    its result; nothing moves; no packetdrill wrapper runs TcpWestwood; but in the module test
+    `tcp_algorithm_westwood` the lossy runs take more timeouts (5 %: 18 → 52, the last ACK at 64.88 s
+    instead of 27.91 s), because TcpWestwood now has the recover check of RFC 6582 without its
+    partial ACK. The user accepted the three recommendations as R22 on 2026-12-18 ("Agreed").
+    With R22 (`runs/s9-i/r22-report.md`) the lossy runs of `tcp_algorithm_westwood` take fewer
+    timeouts than at the tip (5 %: 14), and the seven runs of `tcpclientserver -c inet-westwood`
+    move. Item 29 is three commits (`runs/s9-i/split-report.md`; TR-BASELINE-ATTRIBUTION): the
+    recover check with the flag (44 lines, no tested move), the deflation at the end of a fast
+    recovery (7 lines; moves six runs) and the partial ACK (29 lines; moves seven); the series is
+    `s9i-series` `b6ce5e7a5b`. Its two tests change one sentence each, so no review round of S9.
+    The preview of group 8 (`runs/s9-h/report.md`): the seven failing tests pass; no other test
+    changes its result; packetdrill 303 PASS (the tcp_info scripts and the 21 zero-copy scripts
+    pass); nothing moves. The user accepted the five recommendations as R23 on 2026-12-18 ("I
+    approve"). Candidates of group 8 without a test: `retrans` without SACK; the keepalive probes in
+    `probes`; the condition of Linux that cwnd does not limit the sender (R23.1); the time can start
+    at a zero-window probe octet; the fresh-socket reply keeps the sentinels of cwnd, ssthresh,
+    srtt, rexmitCount, numRtos and retrans, and a closed connection replies as a fresh socket; a held
+    Fast Open completion is lost when the connection ends before the ACK; a zero-copy SEND before
+    ESTABLISHED without Fast Open completes at its end.
+    With R23 the series of group 8 is `s9h-series` `6a5ed8e711` (the new test
+    `tcp_fastopen_zerocopy_2` of the rejected Fast Open data; the three ledger citations); black-box
+    round 1 (packet `s9hr-01`, 7 tests): all OK. The user approved the design and the diff (gate A)
+    on 2026-12-18 ("I approve").
+  - Landing of group 8 (prepared on 2026-12-18, brief `s9h-landing-brief.md`, `runs/s9-land8`): on
+    origin/master, the record of group 7; the `tests: comment:` commit; one commit for each item in
+    the order 21, 22, 23, 41, 42 and 52, each with its tests and release note; the six commits of
+    failing tests of the group join their repairs (the msg change of the failing commit of item 23
+    and the citation of `tcp_rcv_space_3` go into the commit of item 23); no fingerprint and no
+    statistical result moves, checked with TcpLwip enabled. Then this record. The commit of failing
+    tests of group 9 stays on the branch for its repair.
   - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
     2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
     because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
@@ -1856,6 +1893,34 @@ Settled by the user on 2026-12-09:
   5. TcpTahoe, TcpVegas, TcpWestwood and TcpNoCongestionControl negotiate ECN but ignore ECE: the new
      finding 61 of S9, for a later group. The user approved about 0.2 M tokens more for group 7
      (about 1.2 M).
+
+- **R22 The design of group 9 of S9** (2026-12-18, "Agreed"): three recommendations from the preview
+  of the TcpWestwood repair (`runs/s9-i/report.md` of the evidence folder).
+  1. TcpWestwood also takes the partial ACK of RFC 6582 step 3: at a partial ACK it retransmits the
+     first unacknowledged segment and stays in fast recovery until recover is acknowledged, as Linux
+     for every congestion control; with the recover check of R19.4 alone, a second loss in the
+     window waited for the retransmission timer (`tcp_algorithm_westwood`, 5 %: 18 → 52 timeouts).
+  2. TcpWestwood deflates cwnd to ssthresh only at the end of a fast recovery (RFC 5681 step 6),
+     not after a run of duplicate ACKs that started none.
+  3. The state of the recovery is a private flag `fastRecovery` of TcpWestwood, not `lossRecovery`
+     of the connection, which other parts also read.
+  The user approved about 0.3 M tokens more for group 9 (about 0.7 M).
+
+- **R23 The design of group 8 of S9** (2026-12-18, "I approve"): five recommendations from the preview
+  of the repairs of the reports to the application (`runs/s9-h/report.md` of the evidence folder).
+  1. Item 21: the send-buffer-limited time starts at a transmission of new data that leaves no unsent
+     data while the writer waits, without the condition of Linux that cwnd does not limit the
+     sender: with it, the two packetdrill scripts `tcp-info-sndbuf-limited` fail, because the
+     packetdrill application of inet-gpl queues a whole blocking write at once; the condition is a
+     candidate, and the texts name the difference.
+  2. Item 22: `reordering` of a fresh socket is the parameter `dupthresh`, the counterpart of the
+     sysctl of Linux.
+  3. Item 42: the field of the unanswered zero-window probes is `unansweredProbes`.
+  4. Item 52: the zero-copy completion of a SEND whose data start on a Fast Open SYN waits for the
+     ACK of that data, also when the server rejects the data of the SYN; a new test checks the
+     rejected case.
+  5. The citations at doc/project/evidence/model/tcp/notes.md:27 and results.md:332, 336 are
+     corrected in the `tests: comment:` commit.
 
 No decision is open.
 
