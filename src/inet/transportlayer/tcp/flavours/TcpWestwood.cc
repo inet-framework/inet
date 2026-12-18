@@ -157,9 +157,30 @@ void TcpWestwood::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     // Same behavior of Reno during fast recovery, slow start and cong. avoidance
 
+    if (state->fastRecovery && !seqGE(state->snd_una - 1, state->recover)) {
+        // RFC 6582 section 3.2, step 3, "Partial acknowledgments": "retransmit the first
+        // unacknowledged segment. Deflate the congestion window by the amount of new data
+        // acknowledged ... If the partial ACK acknowledges at least one SMSS of new data, then
+        // add back SMSS bytes ... Send a new segment if permitted by the new value of cwnd ...
+        // Do not exit the fast recovery procedure"; Linux does so for every congestion control:
+        // it stays in its Recovery state until high_seq is acknowledged and marks the head lost
+        // at each ACK of new data (tcp_input.c:3351-3390, tcp_recovery.c:137-161). The base
+        // class has restarted the retransmission timer at this ACK, as at each partial ACK.
+        uint32_t bytesAcked = state->snd_una - firstSeqAcked;
+        state->snd_cwnd -= std::min(state->snd_cwnd, bytesAcked);
+        if (bytesAcked >= state->snd_mss)
+            state->snd_cwnd += state->snd_mss;
+        conn->emit(cwndSignal, state->snd_cwnd);
+        EV_DETAIL << "Westwood Fast Recovery - Partial ACK: retransmitting the first unacknowledged segment, cwnd=" << state->snd_cwnd << "\n";
+        conn->retransmitOneSegment(false);
+        sendData(false);
+        return;
+    }
+
     if (state->fastRecovery) {
-        // RFC 5681 section 3.2, step 6: the first ACK of new data ends the fast recovery, with
-        // cwnd set to ssthresh, the value that the paper of Westwood sets
+        // RFC 6582 section 3.2, step 3, "Full acknowledgments", and RFC 5681 section 3.2,
+        // step 6: the ACK of all data up to recover ends the fast recovery, with cwnd set to
+        // ssthresh (option (2) of RFC 6582), the value that the paper of Westwood sets
         state->fastRecovery = false;
         //
         // Perform Fast Recovery: set cwnd to ssthresh (deflating the window).
@@ -239,7 +260,8 @@ void TcpWestwood::receivedDuplicateAck()
     } // Closes if w_sendtime != nullptr
 
     // Behavior like Reno: in the fast recovery, each further duplicate ACK inflates cwnd by
-    // SMSS (RFC 5681 section 3.2, step 4), and starts no fast retransmit
+    // SMSS (RFC 5681 section 3.2, step 4), also after a partial ACK (RFC 6582 section 3.2,
+    // step 3), and starts no fast retransmit
     if (state->fastRecovery) {
         state->snd_cwnd += state->snd_mss;
         EV_DETAIL << "Westwood in Fast Recovery: inflating cwnd by SMSS, new cwnd=" << state->snd_cwnd << "\n";
