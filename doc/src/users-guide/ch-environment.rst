@@ -126,18 +126,60 @@ In inter-vehicle simulations, the terrain has profound effects on signal
 propagation. For example, vehicles on the opposite sides of a mountain
 cannot directly communicate with each other.
 
-A ground model describes the 3D surface of the terrain. Its main purpose
-is to compute a position on the surface underneath a particular
-position.
+A ground model describes the 3D surface of the terrain. It computes the
+position on the surface underneath a particular position and the normal
+of the surface there, and it supplies the terrain profile between two
+positions: the elevation of the terrain along the path from one to the
+other.
 
 INET contains the following built-in ground models implemented as
-OMNeT++ simple modules:
+OMNeT++ modules:
 
 -  :ned:`FlatGround` is a trivial model that provides a flat surface
    parallel to the XY plane at a certain height.
 
+-  :ned:`ElevationMapGround` takes the terrain from elevation data files.
+   It needs no external library.
+
 -  :ned:`OsgEarthGround` is a more realistic model (based on ) that
-   provides a terrain surface.
+   provides a terrain surface. It does not supply terrain profiles.
+
+:ned:`ElevationMapGround` reads two file formats, and selects the format
+by the extension of the file name:
+
+-  ``.hgt``: a tile of the SRTM HGT format, which covers one degree of
+   latitude by one degree of longitude at a resolution of 1 or 3
+   arc-seconds (about 30 m or 90 m). The name of the file gives the
+   position of the tile, for example ``N47E019.hgt``. Elevation data of
+   most of the world is freely available in this format.
+
+-  ``.asc``: an ESRI ASCII grid whose coordinates and cell size are in
+   degrees of longitude and latitude. This is the format for a small
+   area cut out of a larger data set, and for data from other sources:
+   the ``gdal_translate`` tool of the GDAL library converts most
+   elevation formats to it (``-of AAIGrid``).
+
+Several files can be given, for example neighboring tiles. The module
+needs a geographic coordinate system model (see the next section), which
+tells where the scene is on the Earth:
+
+.. code-block:: ini
+
+   *.coordinateSystem.typename = "Wgs84AnchoredGeographicCoordinateSystem"
+   *.coordinateSystem.sceneLatitude = 47.5deg
+   *.coordinateSystem.sceneLongitude = 18.95deg
+   *.physicalEnvironment.ground.typename = "ElevationMapGround"
+   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt", "N47E019.hgt"]
+
+The elevation between the samples of a file is interpolated from the
+four surrounding samples. Where no file covers a position, or where the
+data has a gap, the model does not assume an elevation: a model that
+needs the terrain there, such as a terrain path loss model, a vehicle on
+the ground or the two-ray ground reflection model, stops the simulation
+with an error. The elevations of the files are used as altitudes of the
+coordinate system without any change. Note that network nodes are not
+placed on the terrain automatically: the altitude of a node is the one
+that its mobility model gives it.
 
 .. _ug:sec:environment:geographic-coordinate-system-models:
 

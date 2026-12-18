@@ -1,0 +1,108 @@
+%description:
+Tests the coverage of ElevationMapGround with two elevation files.
+
+The two grids are the ones of TerrainProfile_ElevationMapGround_5.test. The western grid
+covers the latitudes -0.004 to 0.004 and the longitudes 0 to 0.012, at 100 m. The eastern
+grid covers the latitudes -0.002 to 0.002 and the longitudes 0.012 to 0.02, at 100 m except
+the column at the longitude 0.013, which is a ridge of 300 m.
+
+The coordinate system is the flat map of SimpleGeographicCoordinateSystem with its origin at
+latitude 0 and longitude 0, where x = 111320 m * longitude and y = -111320 m * latitude.
+
+The coverage has one region for each grid: the rectangle of its samples, from the north-west
+corner clockwise, with points on each edge at most 1 km apart. The western grid is 1335.84 m
+wide, so its northern and southern edges have a point in the middle.
+
+The projection is 100 m in the western grid (x = 667.92 m), 200 m half way between the
+ridge and the column before it (x = 1391.5 m, the longitude 0.0125), and 300 m on the ridge
+(x = 1447.16 m). The normal comes from the neighbors one cell to the east and one cell to the
+north. Half way up the ridge, the neighbor to the east is half way down it, at the same
+elevation, so the normal points up. On the ridge, the terrain falls 200 m over one cell
+(111.32 m) to the east, so the normal is (0.87377, 0, 0.48634).
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/elevation-map-ground-expected.py.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.GroundCoverageTest;
+
+network GroundCoverageTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: GroundCoverageTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: west.asc
+ncols 4
+nrows 3
+xllcenter 0
+yllcenter -0.004
+cellsize 0.004
+100 100 100 100
+100 100 100 100
+100 100 100 100
+%#--------------------------------------------------------------------------------------------------------------
+%file: east.asc
+ncols 9
+nrows 5
+xllcenter 0.012
+yllcenter -0.002
+cellsize 0.001
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = GroundCoverageTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["west.asc", "east.asc"]
+
+*.test.positions = [[667.92m, 0m, 0m], [1391.5m, 0m, 0m], [1447.16m, 0m, 0m]]
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground coverage: 2 regions
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0: 6 points
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 0: (0.000, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 1: (667.920, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 2: (1335.840, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 3: (1335.840, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 4: (667.920, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 5: (0.000, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1: 4 points
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 0: (1335.840, -222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 1: (2226.400, -222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 2: (2226.400, 222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 3: (1335.840, 222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (667.920, 0.000, 0.000): (667.920, 0.000, 100.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (667.920, 0.000, 0.000): (0.00000, 0.00000, 1.00000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (1391.500, 0.000, 0.000): (1391.500, 0.000, 200.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (1391.500, 0.000, 0.000): (0.00000, 0.00000, 1.00000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (1447.160, 0.000, 0.000): (1447.160, 0.000, 300.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (1447.160, 0.000, 0.000): (0.87377, 0.00000, 0.48634)
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

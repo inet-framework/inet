@@ -1,0 +1,106 @@
+%description:
+Tests the projection and the normal of ElevationMapGround where it has no data.
+
+The two grids are the ones of GroundCoverage_ElevationMapGround_1.test, except that the
+eastern grid has a missing sample in its middle row (latitude 0), at the longitude 0.018
+(x = 2003.76 m).
+
+Where the ground has no data, the projection and the normal are NaN: west of both grids
+(x = -500 m), south of the eastern grid and east of the western one (x = 1800 m,
+y = 400 m), and at the missing sample. At the longitude 0.0165 (x = 1836.78 m), half way
+between two samples of 100 m, the projection is 100 m, but the normal is NaN: it takes the
+neighbor one cell to the east, at the longitude 0.0175, half way to the missing sample, where
+the elevation is unknown. In the western grid (x = 667.92 m) the projection and the normal
+are those of GroundCoverage_ElevationMapGround_1.test.
+
+The coverage is the same as in GroundCoverage_ElevationMapGround_1.test: a missing sample
+does not change the regions.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.GroundCoverageTest;
+
+network GroundCoverageTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: GroundCoverageTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: west.asc
+ncols 4
+nrows 3
+xllcenter 0
+yllcenter -0.004
+cellsize 0.004
+100 100 100 100
+100 100 100 100
+100 100 100 100
+%#--------------------------------------------------------------------------------------------------------------
+%file: east.asc
+ncols 9
+nrows 5
+xllcenter 0.012
+yllcenter -0.002
+cellsize 0.001
+NODATA_value -9999
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 -9999 100 100
+100 300 100 100 100 100 100 100 100
+100 300 100 100 100 100 100 100 100
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = GroundCoverageTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["west.asc", "east.asc"]
+
+*.test.positions = [[667.92m, 0m, 0m], [-500m, 0m, 0m], [1800m, 400m, 0m], [2003.76m, 0m, 0m], [1836.78m, 0m, 0m]]
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground coverage: 2 regions
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0: 6 points
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 0: (0.000, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 1: (667.920, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 2: (1335.840, -445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 3: (1335.840, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 4: (667.920, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 0 point 5: (0.000, 445.280, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1: 4 points
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 0: (1335.840, -222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 1: (2226.400, -222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 2: (2226.400, 222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground region 1 point 3: (1335.840, 222.640, 0.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (667.920, 0.000, 0.000): (667.920, 0.000, 100.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (667.920, 0.000, 0.000): (0.00000, 0.00000, 1.00000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (-500.000, 0.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (-500.000, 0.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (1800.000, 400.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (1800.000, 400.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (2003.760, 0.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (2003.760, 0.000, 0.000): (nan, nan, nan)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground projection at (1836.780, 0.000, 0.000): (1836.780, 0.000, 100.000)
+INFO (GroundCoverageTest)GroundCoverageTestNetwork.test: ground normal at (1836.780, 0.000, 0.000): (nan, nan, nan)
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

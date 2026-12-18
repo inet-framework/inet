@@ -1,0 +1,56 @@
+%description:
+Tests the clipping of the outline of a polygon to a rectangle by clipOutline().
+
+The rectangle is from (0, 0) to (1000 m, 1000 m).
+
+- A square from (100, 100) to (200, 200) lies in the rectangle, so its outline is one closed
+  polyline of 5 points that ends at its start.
+- A square from (-100, -100) to (100, 100) crosses two edges of the rectangle. The part of
+  its outline in the rectangle is one polyline from (100, 0) through (100, 100) to (0, 100);
+  the edges of the rectangle are not added.
+- A square from (500, 500) to (1500, 1500) starts in the rectangle and leaves it. The part
+  of its outline in the rectangle runs from (500, 1000) through (500, 500) to (1000, 500): the
+  last edge continues into the first one, so it is one polyline, not two.
+- A square from (2000, 2000) to (3000, 3000) is outside, so nothing remains.
+
+%includes:
+#include "inet/visualizer/util/TerrainMap.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::visualizer;
+
+static void print(const char *name, const std::vector<std::vector<Coord>>& polylines)
+{
+    EV << name << ": " << polylines.size() << " polylines";
+    for (auto& polyline : polylines) {
+        EV << " [";
+        for (size_t i = 0; i < polyline.size(); i++)
+            EV << (i == 0 ? "" : " ") << "(" << polyline[i].x << ", " << polyline[i].y << ")";
+        EV << "]";
+    }
+    EV << endl;
+}
+
+static std::vector<Coord> square(double min, double max)
+{
+    return { Coord(min, min, 0), Coord(max, min, 0), Coord(max, max, 0), Coord(min, max, 0) };
+}
+
+%activity:
+
+Coord areaMin(0, 0, 0);
+Coord areaMax(1000, 1000, 0);
+print("inside", clipOutline(square(100, 200), areaMin, areaMax));
+print("corner", clipOutline(square(-100, 100), areaMin, areaMax));
+print("leaving", clipOutline(square(500, 1500), areaMin, areaMax));
+print("outside", clipOutline(square(2000, 3000), areaMin, areaMax));
+EV << "done" << endl;
+
+%contains: stdout
+inside: 1 polylines [(100, 100) (200, 100) (200, 200) (100, 200) (100, 100)]
+corner: 1 polylines [(100, 0) (100, 100) (0, 100)]
+leaving: 1 polylines [(500, 1000) (500, 500) (1000, 500)]
+outside: 0 polylines
+done

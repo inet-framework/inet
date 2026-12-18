@@ -35,6 +35,7 @@ import inet.visualizer.contract.IRoutingTableVisualizer;
 import inet.visualizer.contract.ISceneVisualizer;
 import inet.visualizer.contract.IStatisticVisualizer;
 import inet.visualizer.contract.IStreamRedundancyConfigurationVisualizer;
+import inet.visualizer.contract.ITerrainVisualizer;
 import inet.visualizer.contract.ITracingObstacleLossVisualizer;
 import inet.visualizer.contract.ITransportConnectionVisualizer;
 import inet.visualizer.contract.ITransportRouteVisualizer;
@@ -172,6 +173,10 @@ module IntegratedCanvasVisualizer like IIntegratedVisualizer
         geoHorizonVisualizer: <default("")> like IGeoHorizonVisualizer if typename != "" {
             parameters:
                 @display("p=750,600");
+        }
+        terrainVisualizer: <default("")> like ITerrainVisualizer if typename != "" {
+            parameters:
+                @display("p=750,700");
         }
 }
 

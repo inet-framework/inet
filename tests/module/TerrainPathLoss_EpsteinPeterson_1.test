@@ -1,0 +1,146 @@
+%description:
+
+EpsteinPetersonPathLoss: the received power is the free-space power reduced by the sum of
+the knife-edge losses of the obstructions of the path, each measured between its two
+neighbors.
+
+The scene is a flat map (SimpleGeographicCoordinateSystem at latitude 0, longitude 0, where
+one degree is 111320 m). The two hosts are on the equator at the longitudes 0.01 and 0.1,
+0.09 * 111320 = 10018.8 m apart in the scene, and 10007.557 m along the ground (on a
+sphere of the mean Earth radius, 111194.927 m for a degree). Both antennas are at the
+altitude 280 m, so the line between them is level. The terrain comes from ESRI ASCII grids
+with cells of 0.01 degrees, which are at the elevation 0 except for ridges across the
+path. effectiveEarthRadiusFactor is inf, so that the Earth bulge does not enter the
+numbers. The carrier frequency is 2.4 GHz (lambda = 0.124914 m), and the free-space power
+Pt * lambda^2 / (16 pi^2 d^2) for Pt = 100 mW and d = 10018.8 m is 98.4391 fW.
+
+- run 0, one ridge: 300 m at the longitude 0.05, which is 20 m above the line, 4447.803 m
+  from host1 and 5559.754 m from host2.
+- run 1, two ridges: 300 m at the longitude 0.03 (20 m above the line, 2223.902 m from
+  host1) and 320 m at the longitude 0.07 (40 m above the line, 6671.705 m from host1 and
+  3335.852 m from host2).
+
+host1 sends one ping request, and the test reads the power of its reception at host2 from
+the log of the radio. v = h * sqrt(2 (d1 + d2) / (lambda d1 d2)) and
+J(v) = 6.9 + 20 log10(sqrt((v - 0.1)^2 + 1) + v - 0.1) dB (Recommendation ITU-R P.526-16,
+equations 26 and 31).
+
+Run 0. The one ridge is the only obstruction, and its neighbors are the two antennas, so
+the loss is that of SingleKnifeEdgePathLoss for this path: v = 1.6099, J = 17.3253 dB,
+and the power is 1.82239 fW = 0.00182239 pW.
+
+Run 1. A string stretched between the antennas rests on both ridges. The first ridge is
+an edge between host1 and the second ridge: the line from the antenna of host1 (280 m) to
+the top of the second ridge (320 m, 6671.705 m away) is at 280 + 40 * 2223.902 / 6671.705
+= 293.3333 m above the first ridge, so h = 6.6667 m, d1 = 2223.902 m, d2 = 4447.803 m,
+v = 0.6928 and J = 11.7870 dB. The second ridge is an edge between the first ridge and
+host2: the line from the top of the first ridge (300 m) to the antenna of host2 (280 m,
+7783.655 m away) is at 300 - 20 * 4447.803 / 7783.655 = 288.5714 m above the second ridge,
+so h = 31.4286 m, d1 = 4447.803 m, d2 = 3335.852 m, v = 2.8804 and J = 22.0709 dB. The
+loss is 11.7870 + 22.0709 = 33.8579 dB, and the power is 0.0404928 fW = 4.04928e-05 pW.
+
+Section 4.3 of the recommendation defines this geometry for two edges, with each edge as
+the source for the next one. Its correction term for two edges that are close to each
+other (equation 39) is not part of the model.
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/terrain-path-loss-expected.py.
+
+%file: test.ned
+
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%file: ridge.asc
+ncols 12
+nrows 3
+xllcenter 0
+yllcenter -0.01
+cellsize 0.01
+0 0 0 0 0 300 0 0 0 0 0 0
+0 0 0 0 0 300 0 0 0 0 0 0
+0 0 0 0 0 300 0 0 0 0 0 0
+
+%file: ridges.asc
+ncols 12
+nrows 3
+xllcenter 0
+yllcenter -0.01
+cellsize 0.01
+0 0 0 300 0 0 0 320 0 0 0 0
+0 0 0 300 0 0 0 320 0 0 0 0
+0 0 0 300 0 0 0 320 0 0 0 0
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+
+**.mobility.initFromDisplayString = false
+**.mobility.coordinateSystemModule = "coordinateSystem"
+**.mobility.initialLatitude = 0deg
+*.host1.mobility.initialLongitude = 0.01deg
+*.host2.mobility.initialLongitude = 0.1deg
+
+*.radioMedium.pathLoss.typename = "EpsteinPetersonPathLoss"
+*.radioMedium.pathLoss.effectiveEarthRadiusFactor = inf
+*.physicalEnvironment.ground.elevationFiles = ${files = ["ridge.asc"], ["ridges.asc"]}
+**.mobility.initialAltitude = 280m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: awk '/^Preparing for running configuration/ { run = $NF; sub(/#/, "", run); sub(/\.\.\./, "", run) } /Reception started.*WHOLE as Reception/ { r = $0; sub(/.*receiverdRadioId = /, "", r); sub(/,.*/, "", r); p = $0; sub(/.*ScalarSignalAnalogModel, power = /, "", p); sub(/,.*/, "", p); print "run " run " receiver " r " power " p }' test.out | sort -u > powers.out
+%contains: powers.out
+run 0 receiver 1 power 0.00182239 pW
+run 1 receiver 1 power 4.04928e-05 pW
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

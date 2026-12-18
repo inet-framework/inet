@@ -34,6 +34,7 @@ import inet.visualizer.contract.IRoutingTableVisualizer;
 import inet.visualizer.contract.ISceneVisualizer;
 import inet.visualizer.contract.IStatisticVisualizer;
 import inet.visualizer.contract.IStreamRedundancyConfigurationVisualizer;
+import inet.visualizer.contract.ITerrainVisualizer;
 import inet.visualizer.contract.ITracingObstacleLossVisualizer;
 import inet.visualizer.contract.ITransportConnectionVisualizer;
 import inet.visualizer.contract.ITransportRouteVisualizer;
@@ -81,6 +82,8 @@ module IntegratedMultiCanvasVisualizer like IIntegratedVisualizer
         int numGeoMapVisualizers = default(0);
         int numGeoSkyViewVisualizers = default(0);
         int numGeoHorizonVisualizers = default(0);
+        // the terrain visualizer is opt-in (0 by default): it needs a ground with terrain data
+        int numTerrainVisualizers = default(0);
         *.visualizationTargetModule = default("^.^");
         *.visualizationSubjectModule = default("^.^");
         *.networkNodeVisualizerModule = default(absPath(".networkNodeVisualizer[0]"));
@@ -203,6 +206,10 @@ module IntegratedMultiCanvasVisualizer like IIntegratedVisualizer
                 // "^.geoMapVisualizer" would not resolve against this vector submodule
                 mapVisualizer = default("^.geoMapVisualizer[" + string(index) + "]");
                 @display("p=750,600");
+        }
+        terrainVisualizer[numTerrainVisualizers]: <default("TerrainCanvasVisualizer")> like ITerrainVisualizer {
+            parameters:
+                @display("p=750,700");
         }
 }
 

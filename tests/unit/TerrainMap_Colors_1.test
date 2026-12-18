@@ -1,0 +1,90 @@
+%description:
+Tests the elevation colors, the automatic interval of contour lines and the shading of the
+terrain map functions.
+
+The colors are hypsometric tints at equal steps of the range: green (5b8f4a) at the
+minimum, tan (e6d58f) in the middle and white (f2eee9) at the maximum. An eighth of the
+range is half way from green to light green (a7c06b), rounded: (129, 168, 91). An
+elevation below the minimum gets the color of the minimum.
+
+The interval gives about ten lines and is 1, 2 or 5 times a power of ten: 50 m for 380 m,
+100 m for 1000 m, 0.5 m for 7 m and 2 m for 25 m. There is none for a range of zero.
+
+The shading lights the terrain from negative x and negative y, 45 degrees up: level ground
+gets the factor 1. A slope of 45 degrees rising to positive x faces the light: its normal is
+(-1, 0, 1) / sqrt(2), the illumination relative to level ground is
+(0.5 + sqrt(0.5)) / sqrt(2) / sqrt(0.5) = 1.20711, and the factor is 0.3 + 0.7 * 1.20711 =
+1.14497. The same slope rising to negative x faces away: 0.3 + 0.7 * 0.20711 = 0.44497. A
+sample without data gets 1.
+
+%includes:
+#include <cmath>
+#include "inet/visualizer/util/TerrainMap.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::visualizer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b) <= tolerance; }
+
+static bool isColor(const cFigure::Color& color, int red, int green, int blue) { return color.red == red && color.green == green && color.blue == blue; }
+
+static TerrainRaster makeRaster(double slopeX)
+{
+    TerrainRaster raster;
+    raster.numColumns = 3;
+    raster.numRows = 3;
+    raster.areaMin = Coord(0, 0, 0);
+    raster.stepX = 10;
+    raster.stepY = 10;
+    for (int row = 0; row < 3; row++) {
+        for (int column = 0; column < 3; column++) {
+            raster.elevations.push_back(100 + slopeX * 10 * column);
+            raster.sceneZs.push_back(100 + slopeX * 10 * column);
+        }
+    }
+    return raster;
+}
+
+%activity:
+
+check(isColor(computeTerrainColor(0, 0, 100), 0x5b, 0x8f, 0x4a), "green at the minimum");
+check(isColor(computeTerrainColor(50, 0, 100), 0xe6, 0xd5, 0x8f), "tan in the middle");
+check(isColor(computeTerrainColor(100, 0, 100), 0xf2, 0xee, 0xe9), "white at the maximum");
+check(isColor(computeTerrainColor(12.5, 0, 100), 129, 168, 91), "half way from green to light green");
+check(isColor(computeTerrainColor(-10, 0, 100), 0x5b, 0x8f, 0x4a), "green below the minimum");
+
+check(close(computeContourInterval(0, 380), 50), "50 m for 380 m");
+check(close(computeContourInterval(200, 1200), 100), "100 m for 1000 m");
+check(close(computeContourInterval(0, 7), 0.5), "0.5 m for 7 m");
+check(close(computeContourInterval(0, 25), 2), "2 m for 25 m");
+check(std::isnan(computeContourInterval(100, 100)), "none for a range of zero");
+
+check(close(computeHillshade(makeRaster(0), 1, 1), 1), "1 for level ground");
+check(close(computeHillshade(makeRaster(1), 1, 1), 1.14497, 1e-5), "a slope that faces the light is brighter");
+check(close(computeHillshade(makeRaster(-1), 1, 1), 0.44497, 1e-5), "a slope that faces away is darker");
+check(close(computeHillshade(makeRaster(1), 0, 0), 1.14497, 1e-5), "the slope at a corner comes from the neighbors that exist");
+TerrainRaster hole = makeRaster(1);
+hole.elevations[4] = NaN;
+check(close(computeHillshade(hole, 1, 1), 1), "1 for a sample without data");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

@@ -1,0 +1,104 @@
+%description:
+Tests the terrain profile of ElevationMapGround over one elevation grid.
+
+The coordinate system is the flat map of SimpleGeographicCoordinateSystem with its origin at
+latitude 0 and longitude 0, where one degree is 111320 m in the scene in both directions,
+x points to the east and y to the south.
+
+The terrain is a plane that rises to the east: its elevation is 100 m + 10000 m/deg * longitude,
+which is 20 m for each cell of 0.002 degrees.
+
+The path runs along the equator from the longitude 0.002 (x = 222.64 m), where the terrain is
+at 120 m, to the longitude 0.017 (x = 1892.44 m), where it is at 270 m. The start is at the
+altitude 150 m and the end at 280 m, so they are 30 m and 10 m above the terrain.
+
+The distances of a profile are measured along the ground, on a sphere of the mean Earth radius
+(6371009 m), where 0.015 degrees of longitude at the equator are 1667.926 m (and not the
+1669.8 m of the flat map), and one cell is 222.390 m.
+
+The profile has a sample wherever the path crosses a line of the grid. The path runs along
+a row of the grid, so it crosses the columns only: at the longitudes 0.004, 0.006, ... 0.016,
+which are 1, 2, ... 7 cells from the start, where the terrain is at 140, 160, ... 260 m.
+The profile also has a sample for each kilometer of the scene line; the line is between
+1 km and 2 km long, so that is its middle, at the longitude 0.0095, 833.963 m from the
+start, where the terrain is at 195 m. With the two ends, these are 10 samples.
+
+The normal of a plane with the slope s = 20 m / 222.64 m to the east is (-s, 0, 1) / sqrt(1 + s^2)
+= (-0.08947, 0, 0.99599).
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/elevation-map-ground-expected.py.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: terrain.asc
+ncols 11
+nrows 5
+xllcenter 0
+yllcenter -0.004
+cellsize 0.002
+NODATA_value -9999
+100 120 140 160 180 200 220 240 260 280 300
+100 120 140 160 180 200 220 240 260 280 300
+100 120 140 160 180 200 220 240 260 280 300
+100 120 140 160 180 200 220 240 260 280 300
+100 120 140 160 180 200 220 240 260 280 300
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["terrain.asc"]
+
+*.test.startX = 222.64m
+*.test.startY = 0m
+*.test.startZ = 150m
+*.test.endX = 1892.44m
+*.test.endY = 0m
+*.test.endZ = 280m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "terrain\|ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground projection of the start: (222.640, 0.000, 120.000)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground normal at the start: (-0.08947, 0.00000, 0.99599)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain profile: 10 samples, startHeight = 30.000 m, endHeight = 10.000 m, referenceSurfaceRadius = 6371009 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 0: distance = 0.000 m, elevation = 120.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 1: distance = 222.390 m, elevation = 140.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 2: distance = 444.780 m, elevation = 160.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 3: distance = 667.170 m, elevation = 180.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 4: distance = 833.963 m, elevation = 195.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 5: distance = 889.561 m, elevation = 200.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 6: distance = 1111.951 m, elevation = 220.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 7: distance = 1334.341 m, elevation = 240.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 8: distance = 1556.731 m, elevation = 260.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 9: distance = 1667.926 m, elevation = 270.000 m
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

@@ -1,0 +1,86 @@
+%description:
+Tests the ground projection and the ground normal of ElevationMapGround.
+
+The coordinate system is the flat map of SimpleGeographicCoordinateSystem with its origin at
+latitude 0 and longitude 0, where one degree is 111320 m in the scene in both directions,
+x points to the east and y to the south.
+
+The terrain is a plane that rises to the east and to the north: its elevation is
+100 m + 10000 m/deg * longitude + 5000 m/deg * latitude. The file gives it with the corner
+form of the header: the cells are 0.002 degrees and the corner of the lower-left cell is at
+the longitude -0.001 and the latitude -0.005, so the samples are at the longitudes 0, 0.002,
+... and at the latitudes -0.004, -0.002, ...
+
+The position is at the longitude 0.005 and the latitude 0.001, which is x = 556.6 m and
+y = -111.32 m, at z = 500 m. It is in the middle of a cell, so the elevation is interpolated
+from four samples: 100 + 50 + 5 = 155 m. The projection keeps x and y and has that elevation
+as z.
+
+The plane rises by 10000 / 111320 = 0.08983 for each meter to the east (+x) and by
+5000 / 111320 = 0.04492 for each meter to the north (-y). Its upward normal is
+(-0.08983, 0.04492, 1) / 1.00503 = (-0.08938, 0.04469, 0.99499).
+
+The path of the profile is not the subject of this test; it only has to be inside the grid.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: terrain.asc
+ncols 11
+nrows 5
+xllcorner -0.001
+yllcorner -0.005
+cellsize 0.002
+NODATA_value -9999
+120 140 160 180 200 220 240 260 280 300 320
+110 130 150 170 190 210 230 250 270 290 310
+100 120 140 160 180 200 220 240 260 280 300
+90 110 130 150 170 190 210 230 250 270 290
+80 100 120 140 160 180 200 220 240 260 280
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["terrain.asc"]
+
+*.test.startX = 556.6m
+*.test.startY = -111.32m
+*.test.startZ = 500m
+*.test.endX = 1113.2m
+*.test.endY = -111.32m
+*.test.endZ = 500m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "terrain\|ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground projection of the start: (556.600, -111.320, 155.000)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground normal at the start: (-0.08938, 0.04469, 0.99499)
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

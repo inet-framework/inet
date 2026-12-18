@@ -1,0 +1,138 @@
+%description:
+Tests the knife edges of the Deygout method, computeDeygoutKnifeEdges(): the main edge of
+the path, and one secondary edge in each of the two parts that the main edge divides the
+path into.
+
+The profiles of the test are 10 km long, with terrain points every 500 m, at 50 m except
+where a case says otherwise, and antennas at 100 m. An edge at the height h above the line
+between two reference points, d1 and d2 from them, has the Fresnel parameter
+v = h * sqrt(2 (d1 + d2) / (lambda d1 d2)); the test compares
+g = h * sqrt((d1 + d2) / (d1 d2)), which leaves out the common factor of the wavelength.
+
+Three peaks: 160 m at 2000 m, 190 m at 5000 m, 160 m at 8000 m. Relative to the antennas,
+the middle peak has g = 90 * sqrt(10000 / (5000 * 5000)) = 1.8 and the outer ones have
+g = 60 * sqrt(10000 / (2000 * 8000)) = 1.5, so the middle peak is the main edge: h = 90 m,
+d1 = d2 = 5000 m. The first peak is the secondary edge between the first antenna and the
+main edge: the line between them is at 100 + 90 * 2000 / 5000 = 136 m, so h = 24 m,
+d1 = 2000 m, d2 = 3000 m. The third peak mirrors it: h = 24 m, d1 = 3000 m, d2 = 2000 m.
+
+Five peaks: 140 m at 1000 m, 170 m at 2500 m, 190 m at 5000 m, 170 m at 7500 m, 140 m at
+9000 m. All five are obstructions, because the slopes between them fall from 0.04 to -0.04.
+Relative to the antennas, g is 90 * 0.02 = 1.8 for the middle peak, 70 * sqrt(10000 /
+(2500 * 7500)) = 1.617 for the peaks next to it, and 40 * sqrt(10000 / (1000 * 9000)) = 1.333
+for the outer ones: the middle peak is the main edge again. Between the first antenna and
+the main edge, the line is at 118 m above the first peak and at 145 m above the second
+one, so they are 22 m and 25 m above it, with g = 22 * sqrt(5000 / (1000 * 4000)) = 0.778
+and g = 25 * sqrt(5000 / (2500 * 2500)) = 0.707. The secondary edge is the first peak,
+although the second one is higher above the line: h = 22 m, d1 = 1000 m, d2 = 4000 m. The
+other side mirrors it. The result has three edges, and the peaks at 2500 m and 7500 m
+have none.
+
+A rounded hilltop of five samples (156, 159, 160, 159, 156 m at 4000 ... 6000 m) is one
+obstruction with its vertex at 5000 m, 170 m (see TerrainDiffraction_EpsteinPeterson_1).
+It is the main edge, h = 70 m, and there is no other obstruction, so there is no secondary
+edge. If the samples were the candidates, the top sample would be the main edge and its
+two neighbors, which are just under the lines from the top to the antennas, would each add
+a loss of several dB for the same hill.
+
+%includes:
+#include <cmath>
+#include "inet/physicallayer/wireless/common/pathloss/KnifeEdgeDiffraction.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance; }
+
+static bool isEdge(const KnifeEdge& edge, double height, double distance1, double distance2, double tolerance = 1e-9)
+{
+    return close(edge.height.get<m>(), height, tolerance) && close(edge.distance1.get<m>(), distance1, tolerance) && close(edge.distance2.get<m>(), distance2, tolerance);
+}
+
+// antennas at 100 m 10 km apart, terrain points every 500 m at 50 m, except for the given ones
+static DiffractionProfile makeProfile(std::vector<std::pair<int, double>> heights)
+{
+    DiffractionProfile profile;
+    profile.points.push_back({ m(0), m(100) });
+    for (int i = 1; i < 20; i++)
+        profile.points.push_back({ m(500.0 * i), m(50) });
+    profile.points.push_back({ m(10000), m(100) });
+    for (auto& height : heights)
+        profile.points[height.first].height = m(height.second);
+    return profile;
+}
+
+%activity:
+
+// three peaks: the main edge and a secondary edge on each side
+{
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 4, 160 }, { 10, 190 }, { 16, 160 } }));
+    check(edges.size() == 3, "three peaks: three edges");
+    check(edges.size() == 3 && isEdge(edges[0], 90, 5000, 5000), "the main edge is the middle peak, between the antennas");
+    check(edges.size() == 3 && isEdge(edges[1], 24, 2000, 3000), "the first peak is the secondary edge between the first antenna and the main edge");
+    check(edges.size() == 3 && isEdge(edges[2], 24, 3000, 2000), "the third peak is the secondary edge between the main edge and the second antenna");
+}
+
+// the main edge is the one with the largest Fresnel parameter, which need not be the highest one
+{
+    // 130 m at 500 m: g = 30 * sqrt(10000 / (500 * 9500)) = 1.376; 160 m at 5000 m: g = 60 * 0.02 = 1.2
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 1, 130 }, { 10, 160 } }));
+    check(edges.size() == 2 && isEdge(edges[0], 30, 500, 9500), "a lower peak near an antenna is the main edge");
+    // the other peak between the main edge (500 m, 130 m) and the second antenna: the line is at 130 - 30 * 4500 / 9500
+    check(edges.size() == 2 && isEdge(edges[1], 160 - (130 - 30.0 * 4500 / 9500), 4500, 5000), "the higher peak is the secondary edge after it, and there is none before it");
+}
+
+// five peaks: still three edges
+{
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 2, 140 }, { 5, 170 }, { 10, 190 }, { 15, 170 }, { 18, 140 } }));
+    check(edges.size() == 3, "five peaks: three edges");
+    check(edges.size() == 3 && isEdge(edges[0], 90, 5000, 5000), "the main edge is the middle peak");
+    check(edges.size() == 3 && isEdge(edges[1], 22, 1000, 4000), "the secondary edge before it is the peak with the largest parameter, not the one highest above the line");
+    check(edges.size() == 3 && isEdge(edges[2], 22, 4000, 1000), "the secondary edge after it mirrors that");
+}
+
+// one peak: only the main edge
+{
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 8, 120 } }));
+    check(edges.size() == 1 && isEdge(edges[0], 20, 4000, 6000), "one peak: the main edge alone");
+}
+
+// a rounded hilltop: one edge, and no secondary edge on the same hilltop
+{
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 8, 156 }, { 9, 159 }, { 10, 160 }, { 11, 159 }, { 12, 156 } }));
+    check(edges.size() == 1 && isEdge(edges[0], 70, 5000, 5000), "a rounded hilltop: the main edge alone, at the vertex of the hilltop");
+}
+
+// no obstruction: the dominant terrain point, and no loss when it is far below the line
+{
+    auto edges = computeDeygoutKnifeEdges(makeProfile({ { 1, 90 }, { 10, 90 } }));
+    check(edges.size() == 1 && isEdge(edges[0], -10, 5000, 5000), "terrain below the line: the point closest to the line in Fresnel zones, and no secondary edge");
+    // at the wavelength 0.125 m, v = -10 * sqrt(2 * 10000 / (0.125 * 5000 * 5000)) = -0.8
+    check(edges.size() == 1 && close(computeFresnelParameter(edges[0], m(0.125)), -0.8, 1e-9) && computeKnifeEdgeLoss(computeFresnelParameter(edges[0], m(0.125))) == 0, "a main edge with v = -0.8 has no loss");
+    DiffractionProfile antennas;
+    antennas.points.push_back({ m(0), m(100) });
+    antennas.points.push_back({ m(1000), m(100) });
+    check(computeDeygoutKnifeEdges(antennas).empty(), "no terrain points: no edge");
+}
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

@@ -1,0 +1,99 @@
+%description:
+Tests that a terrain profile of ElevationMapGround continues from one elevation grid into
+the next one.
+
+The terrain and the path are those of TerrainProfile_ElevationMapGround_1, but the terrain
+comes from two files. The western one covers the longitudes 0 to 0.01 with cells of 0.002
+degrees. The eastern one covers the longitudes 0.01 to 0.022 with cells of 0.004 degrees.
+Both describe the same plane, 100 m + 10000 m/deg * longitude, and bilinear interpolation
+is exact on a plane at any cell size. The path starts in the western grid at the longitude
+0.002 and ends in the eastern one at 0.017.
+
+The elevations are therefore those of TerrainProfile_ElevationMapGround_1, where the
+derivation of the values is. The samples are at the crossings of the lines of the grid
+that the path is in: every 0.002 degrees of longitude up to the border at 0.01, and every
+0.004 degrees beyond it, so the only sample between the border and the end at 0.017 is at
+0.014. Each sample comes from the grid that covers it. Without the eastern file the same
+path is an error, which TerrainProfile_ElevationMapGround_3 shows.
+TerrainProfile_ElevationMapGround_5 shows why the lines of the eastern grid matter.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: west.asc
+ncols 6
+nrows 5
+xllcenter 0
+yllcenter -0.004
+cellsize 0.002
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+%#--------------------------------------------------------------------------------------------------------------
+%file: east.asc
+ncols 4
+nrows 3
+xllcenter 0.01
+yllcenter -0.004
+cellsize 0.004
+200 240 280 320
+200 240 280 320
+200 240 280 320
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["west.asc", "east.asc"]
+
+*.test.startX = 222.64m
+*.test.startY = 0m
+*.test.startZ = 150m
+*.test.endX = 1892.44m
+*.test.endY = 0m
+*.test.endZ = 280m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "terrain\|ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground projection of the start: (222.640, 0.000, 120.000)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground normal at the start: (-0.08947, 0.00000, 0.99599)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain profile: 8 samples, startHeight = 30.000 m, endHeight = 10.000 m, referenceSurfaceRadius = 6371009 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 0: distance = 0.000 m, elevation = 120.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 1: distance = 222.390 m, elevation = 140.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 2: distance = 444.780 m, elevation = 160.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 3: distance = 667.170 m, elevation = 180.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 4: distance = 833.963 m, elevation = 195.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 5: distance = 889.561 m, elevation = 200.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 6: distance = 1334.341 m, elevation = 240.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 7: distance = 1667.926 m, elevation = 270.000 m
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

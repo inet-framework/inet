@@ -1,0 +1,97 @@
+%description:
+
+SingleKnifeEdgePathLoss over a flat ground with low antennas: the ground itself is close
+enough to the line of sight to cause a loss.
+
+The ground is a plane at the elevation 0 (FlatGround), and the two hosts are 1000 m apart,
+both 1.5 m above it. At 2.4 GHz (lambda = 0.124914 m) the first Fresnel zone has the radius
+sqrt(lambda * 500 * 500 / 1000) = 5.588 m in the middle of the path, so the ground is well
+inside it. The line between the antennas is level, 1.5 m above every point of the ground,
+and the point with the largest Fresnel parameter is the one in the middle, where the zone
+is the widest: v = -1.5 * sqrt(2 * 1000 / (0.124914 * 500 * 500)) = -0.3796. Its loss is
+J(-0.3796) = 2.8793 dB.
+
+FlatGround describes its plane with two samples, at the two ends of the path. The model
+can only take a point of the profile as an edge, and it finds the point in the middle
+because the profile is divided into 100 sections before the edges are searched. Without
+that, the model would see no terrain between the antennas and report the free-space power.
+
+host1 sends one ping request, host2 receives it and replies, so there are two receptions.
+The free-space power Pt * lambda^2 / (16 pi^2 d^2) for Pt = 100 mW and d = 1000 m is
+9.88096 pW, and 2.8793 dB less is 5.09173 pW.
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/terrain-path-loss-expected.py.
+
+%file: test.ned
+
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.radioMedium.pathLoss.typename = "SingleKnifeEdgePathLoss"
+
+*.physicalEnvironment.ground.typename = "FlatGround"
+*.physicalEnvironment.ground.elevation = 0m
+
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 1.5m
+*.host1.mobility.initialX = 0m
+*.host2.mobility.initialX = 1000m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: awk '/^Preparing for running configuration/ { run = $NF; sub(/#/, "", run); sub(/\.\.\./, "", run) } /Reception started.*WHOLE as Reception/ { r = $0; sub(/.*receiverdRadioId = /, "", r); sub(/,.*/, "", r); p = $0; sub(/.*ScalarSignalAnalogModel, power = /, "", p); sub(/,.*/, "", p); print "run " run " receiver " r " power " p }' test.out | sort -u > powers.out
+%contains: powers.out
+run 0 receiver 0 power 5.09173 pW
+run 0 receiver 1 power 5.09173 pW
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

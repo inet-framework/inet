@@ -52,6 +52,7 @@ class INET_API TwoRayGroundReflection : public FreeSpacePathLoss
 
   protected:
     virtual void initialize(int stage) override;
+    virtual Coord computeGroundProjection(const Coord& position) const;
     virtual double computeTwoRayGroundReflection(mps propagationSpeed, Hz frequency, m distance, m transmitterAltitude, m receiverAltitude) const;
 
   public:

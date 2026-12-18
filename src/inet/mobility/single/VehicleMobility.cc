@@ -45,9 +45,17 @@ void VehicleMobility::setInitialPosition()
     lastVelocity.y = speed * sin(M_PI * heading / 180);
 
     if (ground) {
-        lastPosition = ground->computeGroundProjection(lastPosition);
-        lastVelocity = ground->computeGroundProjection(lastPosition + lastVelocity) - lastPosition;
+        lastPosition = computeGroundProjection(lastPosition);
+        lastVelocity = computeGroundProjection(lastPosition + lastVelocity) - lastPosition;
     }
+}
+
+Coord VehicleMobility::computeGroundProjection(const Coord& position) const
+{
+    Coord groundPosition = ground->computeGroundProjection(position);
+    if (groundPosition.isUnspecified())
+        throw cRuntimeError("The ground has no data under the vehicle at %s", position.str().c_str());
+    return groundPosition;
 }
 
 void VehicleMobility::readWaypointsFromFile(const char *fileName)
@@ -104,7 +112,7 @@ void VehicleMobility::move()
     Coord tempPosition = lastPosition + tempSpeed * timeStep;
 
     if (ground)
-        tempPosition = ground->computeGroundProjection(tempPosition);
+        tempPosition = computeGroundProjection(tempPosition);
 
     lastVelocity = tempPosition - lastPosition;
     lastPosition = tempPosition;
@@ -114,6 +122,8 @@ void VehicleMobility::orient()
 {
     if (ground) {
         Coord groundNormal = ground->computeGroundNormal(lastPosition);
+        if (groundNormal.isUnspecified())
+            throw cRuntimeError("The ground has no data around the vehicle at %s, so the slope of the ground is unknown", lastPosition.str().c_str());
 
         // this will make the wheels follow the ground
         Quaternion quat = Quaternion::rotationFromTo(Coord(0, 0, 1), groundNormal);

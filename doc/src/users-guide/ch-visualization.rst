@@ -371,6 +371,45 @@ orthographic projections can also be configured.
 For 3D rendering using the OpenSceneGraph (OSG) library, the simulation and OMNeT++ both
 need to be compiled with OSG support. The 3D view can be activated using the Qtenv toolbar.
 
+.. _ug:sec:visualization:the-terrain:
+
+Visualizing the Terrain
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A ground model with terrain, such as :ned:`ElevationMapGround`, changes how radio
+signals propagate, but the canvas does not show it by itself. The
+:ned:`TerrainCanvasVisualizer` draws the ground of the physical environment under the
+network: an image of the terrain in colors by elevation, shaded by the slope of the
+ground, contour lines with their elevations, the dashed outline of each region where the
+ground has data, and a scale of the colors next to the image.
+
+The visualizer is part of :ned:`IntegratedCanvasVisualizer`, but it is not created
+by default; select it where the ground has terrain:
+
+.. code-block:: ini
+
+   *.visualizer.terrainVisualizer.typename = "TerrainCanvasVisualizer"
+
+The visualizer samples the ground once, at the end of the initialization, on a grid of
+the area that the ground covers, so it works with every ground model. Where the ground
+has no data, the image is transparent. By default, :par:`imageSize` samples fill the
+longer side of the area; :par:`imageResolution` sets the distance of the samples instead.
+An image of more than :par:`maxImageSize` samples along a side is an error, because the
+sampling would slow down the start of every run. The :par:`areaMinX`, :par:`areaMinY`,
+:par:`areaMaxX` and :par:`areaMaxY` parameters replace a side of the area each, for
+example to draw a part of a large elevation map in detail. The elevations are altitudes if the network has a geographic coordinate
+system, and scene z coordinates otherwise. The :par:`displayTerrain`,
+:par:`displayHillshading`, :par:`displayContourLines`, :par:`displayCoverage` and
+:par:`displayLegend` parameters switch the parts on and off; :par:`minElevation` and
+:par:`maxElevation` fix the range of the colors, and :par:`contourInterval` the
+elevation between two contour lines, which is chosen for about ten lines by default.
+
+The image, the contour lines and the outlines are drawn like a map, in one horizontal
+plane at the height of the lowest point of the terrain. In a tilted view of the
+:ned:`SceneCanvasVisualizer`, the map tilts as a whole, while the network nodes are
+drawn at their own heights: a node on a hill appears above the map, shifted from its
+place on it. A 3D view of the relief is the task of the OSG visualizers. The example in ``examples/wireless/terrain`` uses the visualizer.
+
 .. _ug:sec:visualization:node-mobility:
 
 Visualizing Node Mobility
