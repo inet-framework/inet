@@ -2,7 +2,7 @@
 
 Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-git`, branch `master`, HEAD `c3f0cce368c7869a51e19a3400a77a9eecd254ae`. That working tree has many local modifications (CI workflows, IEEE 802.11 tests and documents, some model sources), but none under `src/inet/environment`, `src/inet/physicallayer/wireless/common`, `src/inet/common/geometry`, `doc/src/users-guide/ch-environment.rst` or `doc/src/users-guide/ch-transmission-medium.rst`, which are the paths this plan changes. The implementation is on the branch `topic/terrain-radio-propagation`, created from that HEAD in the separate worktree `/home/andras/projects/Simu5G-fork/inet-terrain`, so it does not contain those local modifications.
 
-Plan revision: 10, 2026-12-17. Revision 10 records the maintainer's decisions on D19 to D21 and on U5, and the change of the README of the example for U5 (section 9.8). Revision 9, 2026-12-17: Revision 9 records the implementation of C11 and C12 in section 9.7. Revision 8, 2026-12-17: Revision 8 adds the coverage query of the ground, and NaN results of the projection and normal queries where a ground has no data (section 4.7, D17 to D21, C11 and C12). The maintainer decided both for the terrain visualizer, which has its own plan, [terrain-visualizer.md](terrain-visualizer.md). Revision 7, 2026-12-15: Revision 7 records the resolution of U7, which the maintainer asked for: a profile now samples each grid that it passes through at the lines of that grid. Revision 6, 2026-12-15: Revision 6 records the maintainer's decision on D9, after the check of the Bullington model against a local copy of the recommendation. Revision 5, 2026-12-15: Revision 5 records the maintainer's approval of the profile sampling of revision 4 and the decisions on U4, U5 and U6, and corrects the description of U7. Revision 4, 2026-12-15: Revision 4 records the implementation of C1 to C10 in section 9: where the code differs from the text of revision 3, what the checks gave, and what remains for the maintainer. It changes one design statement, the sampling of a profile in section 4.3, for the reason that section 9.1 gives; the maintainer approved that change afterwards (revision 5). Earlier revisions: Revision 2 recorded the check of the ITU-R P.526 formulas against the recommendation (section 4.6), which resolved assumption U1, corrected the reasons of D9 to D11, and added D16. Revision 3 records the maintainer's decision on D14 and the approval.
+Plan revision: 11, 2026-12-18. Revision 11 changes the subjects of C4 to C9 to the prefix `pathloss`. The classification gate ([CR-TAG-SUBJECT](../../doc/project/rule/classification.md#cr-tag-subject)) accepts as the prefix only segments of the scope of the `Change:` trailer, or the group, and each of these commits changes more than one class of that subsystem, so the scope `src.physicallayer.pathloss` of the trailers is right and the class name moves into the topic. Revision 10, 2026-12-17: Revision 10 records the maintainer's decisions on D19 to D21 and on U5, and the change of the README of the example for U5 (section 9.8). Revision 9, 2026-12-17: Revision 9 records the implementation of C11 and C12 in section 9.7. Revision 8, 2026-12-17: Revision 8 adds the coverage query of the ground, and NaN results of the projection and normal queries where a ground has no data (section 4.7, D17 to D21, C11 and C12). The maintainer decided both for the terrain visualizer, which has its own plan, [terrain-visualizer.md](terrain-visualizer.md). Revision 7, 2026-12-15: Revision 7 records the resolution of U7, which the maintainer asked for: a profile now samples each grid that it passes through at the lines of that grid. Revision 6, 2026-12-15: Revision 6 records the maintainer's decision on D9, after the check of the Bullington model against a local copy of the recommendation. Revision 5, 2026-12-15: Revision 5 records the maintainer's approval of the profile sampling of revision 4 and the decisions on U4, U5 and U6, and corrects the description of U7. Revision 4, 2026-12-15: Revision 4 records the implementation of C1 to C10 in section 9: where the code differs from the text of revision 3, what the checks gave, and what remains for the maintainer. It changes one design statement, the sampling of a profile in section 4.3, for the reason that section 9.1 gives; the maintainer approved that change afterwards (revision 5). Earlier revisions: Revision 2 recorded the check of the ITU-R P.526 formulas against the recommendation (section 4.6), which resolved assumption U1, corrected the reasons of D9 to D11, and added D16. Revision 3 records the maintainer's decision on D14 and the approval.
 
 Approval: the maintainer (Andras Varga) approved revision 2 with the decision of D14 on 2026-12-15, in the design discussion, with the instruction to implement the plan in a topic branch in a separate worktree. The approval covers the commit series C1 to C10, the decisions D7 to D16 as section 4.1 states them, and the breaking change of the `IGround` contract. The note of D9, that the correction term of the Bullington model should be confirmed knowingly, was presented before the approval and received no separate answer; it is listed again in section 8. The approval does not cover new fingerprint entries for the example (U4). It is an approval of revision 3. On 2026-12-15, after the implementation, the maintainer approved the profile sampling of revision 4 ("grid-line sampling approved"), in the review of the open items of section 9.4. On 2026-12-17 the maintainer decided the name `getCoverage()`, the rectangle with infinite coordinates for a ground without bounds, and the NaN results of `computeGroundProjection()` and `computeGroundNormal()` where a ground has no data (D17, D18), and asked for revision 8 to be written and implemented (C11, C12). On 2026-12-17, in a walkthrough of the open decisions, the maintainer confirmed D19 to D21 as proposed, and decided U5: the terrain data stays, and its licence statement is checked against an official source and made exact (revision 10).
 
@@ -211,12 +211,12 @@ The group label of every commit is `terrain-radio-propagation`, the stem of this
 | C1: `environment: add: terrain profile query of the ground` | none |
 | C2: `environment: add: elevation grid with SRTM HGT and ESRI ASCII grid readers` | none |
 | C3: `ElevationMapGround: add: ground from elevation grid files` | C1, C2 |
-| C4: `radio: add: knife-edge diffraction computations over a terrain profile` | C1 |
-| C5: `TerrainLineOfSightPathLoss: add: path loss that terrain blocks` | C1, C4 |
-| C6: `SingleKnifeEdgePathLoss: add: diffraction over the dominant terrain edge` | C5 |
-| C7: `BullingtonPathLoss: add: diffraction over the Bullington equivalent edge` | C5 |
-| C8: `EpsteinPetersonPathLoss: add: diffraction over successive terrain edges` | C5 |
-| C9: `DeygoutPathLoss: add: diffraction over the main terrain edge and its sub-edges` | C5, C8 |
+| C4: `pathloss: add: knife-edge diffraction computations over a terrain profile` | C1 |
+| C5: `pathloss: add: TerrainLineOfSightPathLoss, path loss that terrain blocks` | C1, C4 |
+| C6: `pathloss: add: SingleKnifeEdgePathLoss, diffraction over the dominant terrain edge` | C5 |
+| C7: `pathloss: add: BullingtonPathLoss, diffraction over the Bullington equivalent edge` | C5 |
+| C8: `pathloss: add: EpsteinPetersonPathLoss, diffraction over successive terrain edges` | C5 |
+| C9: `pathloss: add: DeygoutPathLoss, diffraction over the main terrain edge and its sub-edges` | C5, C8 |
 | C10: `examples: add: radio propagation over a real-world terrain` | C3, C6 to C9 |
 | C11: `environment: add: coverage of the ground` (revision 8) | C3 |
 | C12: `environment: change: NaN ground projection and normal where the ground has no data` (revision 8) | C11 |
@@ -255,7 +255,7 @@ Tests to write, in `tests/unit/`, with the probe of C1 and a `SimpleGeographicCo
 
 Verification: A1 and A2 through the production module and the production file path for ASCII grids. Limit: no test loads a `.hgt` file through the module, because a valid file is 2.9 MB; the reader is covered by C2, and the choice of the reader from the file name is covered only by the example of C10.
 
-### C4: radio: add: knife-edge diffraction computations over a terrain profile
+### C4: pathloss: add: knife-edge diffraction computations over a terrain profile
 
 Purpose and scope: plain functions in `src/inet/physicallayer/wireless/common/pathloss/` for the Fresnel parameter, J(ν), the Earth bulge, and the clearance of a profile relative to the line between the antennas. No module uses them yet.
 
@@ -263,7 +263,7 @@ Tests to write: `tests/unit/KnifeEdgeDiffraction_1.test`. The external reference
 
 Verification: the computation claims behind A4 and A7. The reference is equation 30 of the recommendation (section 4.6).
 
-### C5: TerrainLineOfSightPathLoss: add: path loss that terrain blocks
+### C5: pathloss: add: TerrainLineOfSightPathLoss, path loss that terrain blocks
 
 Purpose and scope: `TerrainPathLossBase` and the first model. The base cannot be tested without a concrete model, and this model is the smallest one, so the two do not divide. It also adds the "Path Loss Models" entry of the users guide and the release note `doc/whatsnew/compatible/radio-terrain-path-loss.txt`, which C6 to C9 extend.
 
@@ -275,7 +275,7 @@ Tests to write, in `tests/module/`, on one fixture: a `ScalarRadioMedium`, a phy
 
 Verification: A6, A8, and A3 for the first model.
 
-### C6: SingleKnifeEdgePathLoss: add: diffraction over the dominant terrain edge
+### C6: pathloss: add: SingleKnifeEdgePathLoss, diffraction over the dominant terrain edge
 
 Purpose and scope: the reduction to the sample with the largest ν, the module, its documentation entry.
 
@@ -283,7 +283,7 @@ Tests to write: `tests/unit/TerrainDiffraction_SingleKnifeEdge_1.test` gives the
 
 Verification: A4, A7, and A3 through the extended flat-ground test.
 
-### C7: BullingtonPathLoss: add: diffraction over the Bullington equivalent edge
+### C7: pathloss: add: BullingtonPathLoss, diffraction over the Bullington equivalent edge
 
 Purpose and scope: the horizon-ray construction (D9), the module, its documentation entry.
 
@@ -291,7 +291,7 @@ Tests to write: `tests/unit/TerrainDiffraction_Bullington_1.test` with a two-pea
 
 Verification: A5 for this method. The expected values follow equations 49 to 57 of the recommendation (section 4.6), which the source comments cite by number.
 
-### C8: EpsteinPetersonPathLoss: add: diffraction over successive terrain edges
+### C8: pathloss: add: EpsteinPetersonPathLoss, diffraction over successive terrain edges
 
 Purpose and scope: the stretched-string reduction, the module, its documentation entry.
 
@@ -299,7 +299,7 @@ Tests to write: `tests/unit/TerrainDiffraction_EpsteinPeterson_1.test`: a profil
 
 Verification: A5 for this method. The external reference for the two-ridge value is the published definition of the method (U2).
 
-### C9: DeygoutPathLoss: add: diffraction over the main terrain edge and its sub-edges
+### C9: pathloss: add: DeygoutPathLoss, diffraction over the main terrain edge and its sub-edges
 
 Purpose and scope: the main-edge reduction limited to three edges (D10), the module, its documentation entry.
 
