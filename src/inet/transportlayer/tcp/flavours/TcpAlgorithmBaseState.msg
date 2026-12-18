@@ -63,7 +63,7 @@ struct TcpAlgorithmBaseStateVariables extends TcpStateVariables
     /// number of RTOs
     //@{
     uint32_t numRtos = 0; ///< total number of RTOs
-    uint32_t zeroWindowProbesSent = 0; ///< cumulative zero-window (persist) probes
+    uint32_t unansweredProbes = 0; ///< zero-window (persist) probes that no ACK answered yet, as Linux icsk_probes_out: each ACK from SND.UNA on resets it
     //@}
 
     /// RFC 3782 variables

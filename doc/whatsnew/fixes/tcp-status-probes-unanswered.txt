@@ -1,0 +1,3 @@
+STATUS probes counts the zero-window probes that no ACK answered, as Linux
+
+The probes field of the STATUS reply, tcpi_probes of Linux, counted every zero-window probe of the connection. Linux counts the probes since the last acceptable ACK, which resets the count. Now the model does the same. Simulations that read STATUS probes change.

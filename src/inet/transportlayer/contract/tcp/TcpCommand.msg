@@ -434,8 +434,8 @@ class TcpStatusInfo extends TcpCommand
     // (Dynamic Right-Sizing, out-of-order data, tcp_clamp_window) on an
     // application-owned socket. 0 when no buffer size is configured.
     unsigned int skRcvbuf;
-    // Cumulative zero-window (persist) probes sent (TcpBaseAlgStateVariables::
-    // zeroWindowProbesSent). UINT_MAX for flavours without persist-probe tracking.
+    // Zero-window (persist) probes that no ACK answered yet (unansweredProbes), as Linux tcpi_probes;
+    // Linux also counts its keepalive probes there, INET not. UINT_MAX for flavours without persist probes.
     unsigned int probes;
     // Total bytes received in-sequence so far (rcv_nxt - irs - 1).
     unsigned int bytesReceived;

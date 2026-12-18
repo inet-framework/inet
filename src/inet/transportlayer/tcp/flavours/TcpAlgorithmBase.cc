@@ -552,7 +552,7 @@ void TcpAlgorithmBase::processPersistTimer(TcpEventCode& event)
 
     // sending persist probe
     conn->sendProbe();
-    state->zeroWindowProbesSent++;
+    state->unansweredProbes++;
 }
 
 void TcpAlgorithmBase::processDelayedAckTimer(TcpEventCode& event)
@@ -988,6 +988,8 @@ void TcpAlgorithmBase::receiveSeqChanged()
 
 void TcpAlgorithmBase::receivedAckForUnackedData(uint32_t firstSeqAcked)
 {
+    state->unansweredProbes = 0; // an ACK answers the zero-window probes (Linux tcp_ack(), tcp_input.c:4364)
+
     if (!state->ts_enabled) {
         // if round-trip time measurement is running, check if rtseq has been acked
         if (state->rtseq_sendtime != 0 && seqLess(state->rtseq, state->snd_una)) {
@@ -1120,6 +1122,11 @@ void TcpAlgorithmBase::restartOverrideTimerAsProbe()
 
 void TcpAlgorithmBase::receivedAckForAlreadyAckedData(const TcpHeader *tcpHeader, uint32_t payloadLength)
 {
+    // an ACK at SND.UNA answers the zero-window probes, also when it still shows a zero window,
+    // as Linux tcp_ack() resets icsk_probes_out (tcp_input.c:4364); an older ACK does not (old_ack)
+    if (tcpHeader->getAckNo() == state->snd_una)
+        state->unansweredProbes = 0;
+
     // RFC 8985 section 7.2: no probe timeout while segments are SACKed, where RACK and
     // Limited Transmit act (rfc8985.txt:935-942), and section 8: the timers are mutually
     // exclusive (rfc8985.txt:1140-1145). An ACK that leaves a SACKed segment outstanding
