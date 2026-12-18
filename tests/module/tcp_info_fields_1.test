@@ -5,7 +5,8 @@ Client sends 5000B with mss=1000; the initial window of RFC 3390 lets four
 segments go out at once; the tester drops every one
 of the server's ACKs for it, so nothing is ever acknowledged and the REXMIT
 timer (initial RTO 3s) fires at t=4s. RFC 5681 slow start after RTO retransmits
-only ONE segment (TcpReno::processRexmitTimer -> retransmitOneSegment), so
+only ONE segment (TcpClassicAlgorithmBase::processRexmitTimer() of TcpNewReno,
+the default algorithm of Tcp, -> retransmitOneSegment()), so
 snd_nxt (snd_una+1000) stays below snd_max (snd_una+4000) -- afterRto stays
 observably true until a later event catches snd_nxt up, unlike a single-
 segment-outstanding RTO where the retransmission's own sendSegment() call
