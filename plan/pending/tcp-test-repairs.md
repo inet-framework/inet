@@ -1185,6 +1185,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     window of LinuxTcp) and 61 (classes that negotiate ECN but ignore ECE), which have no failing
     test yet, and the candidates without a test of each group; item 53 is withdrawn. Next: the choice
     of the user between these findings and step S10.
+    The user chose S10 on 2026-12-19 (R24): the ten findings and the candidates moved to
+    [tcp-model-findings.md](tcp-model-findings.md); S9 has no open item.
     The preview of group 8 (`runs/s9-h/report.md`): the seven failing tests pass; no other test
     changes its result; packetdrill 303 PASS (the tcp_info scripts and the 21 zero-copy scripts
     pass); nothing moves. The user accepted the five recommendations as R23 on 2026-12-18 ("I
@@ -1254,6 +1256,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     9. The cwnd of NewReno at a full ACK is min(ssthresh, FlightSize + SMSS), where RFC 6582 says
        max(FlightSize, SMSS) + SMSS (Rfc6582Recovery.cc:59-61; rfc6582.txt:263-266).
     10. Minor: RACK logs a segment as lost by time that the same ACK acknowledges.
+        Items 3 to 10 moved to [tcp-model-findings.md](tcp-model-findings.md) by R24 (its items 1 to 8).
   - Collected in S3 (reports `runs/s3-a` to `runs/s3-d` of the evidence folder; the outputs of the
     failing tests in `runs/s3-*/findings/`; each item has its own commit of failing tests on the
     branch, which lands with its repair):
@@ -1634,6 +1637,7 @@ The second session (from 2026-12-09) works on another machine, with other places
         65536 - 1460 (tcp_input.c:764-771); `tcp_linux_defaults_1` sets advertisedWindow to 64240 since
         group 6 (R20.8); no failing test yet; small; the reach in the LinuxTcp tests and in packetdrill is
         not measured.
+        Moved to [tcp-model-findings.md](tcp-model-findings.md) by R24 (its item 9).
     61. F-s9g-1 (found in the preview of group 7 of S9): TcpTahoe, TcpVegas, TcpWestwood and
         TcpNoCongestionControl negotiate ECN and send ECT(0), but ignore ECE: no cut and no CWR, so each
         later ACK keeps ECE (cwnd 8000 for TcpTahoe and TcpWestwood, 4000-5000 for TcpVegas, against
@@ -1641,6 +1645,7 @@ The second session (from 2026-12-09) works on another machine, with other places
         folder); RFC 3168 section 6.1.2; Linux enters CWR for every congestion control
         (tcp_enter_cwr()); no failing test yet; the repair chooses between a reaction to ECE and no
         ECN for these classes (R21.5).
+        Moved to [tcp-model-findings.md](tcp-model-findings.md) by R24 (its item 10).
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
@@ -1975,6 +1980,12 @@ Settled by the user on 2026-12-09:
      rejected case.
   5. The citations at doc/project/evidence/model/tcp/notes.md:27 and results.md:332, 336 are
      corrected in the `tests: comment:` commit.
+
+- **R24 The end of S9** (2026-12-19, "agreed"): each finding of the list S9 that has a failing test is
+  landed. The ten findings without a failing test (items 3 to 10, findings 60 and 61) are new model
+  work, not repairs of existing tests, so they move to the new plan
+  [tcp-model-findings.md](tcp-model-findings.md), with the candidates without a test of the groups;
+  S9 has no open item, and step S10 follows.
 
 No decision is open.
 
