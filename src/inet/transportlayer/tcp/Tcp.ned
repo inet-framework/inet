@@ -39,7 +39,7 @@ import inet.transportlayer.contract.ITcp;
 //   -# The defaults follow the RFCs (see Standards below). ~LinuxTcp and
 //      ~LegacyTcp extend this module and change only defaults: ~LinuxTcp sets
 //      the defaults of Linux, and ~LegacyTcp the defaults that this module had
-//      before it took those of the RFCs. Select one with `**.tcp.typename`.
+//      before it took those of the RFCs. Select one with `**.tcp.typename`. The known defects of the model and its differences from the RFCs and from Linux are listed in doc/project/evidence/model/tcp/state.md.
 //
 //   -# The parameters come in groups, one for each part of the protocol: the
 //      module, connection setup and header options, the receive window and
@@ -175,7 +175,7 @@ import inet.transportlayer.contract.ITcp;
 //  - RFC 6298 - Computing TCP's Retransmission Timer
 //    Jacobson's and Karn's algorithms, the first measurement of section 2.2,
 //    exponential backoff, an initial RTO of 1 s (`initialRto`), a minimum of 1 s
-//    (`minRexmitTimeout`), and 3 s again after a SYN timeout (section 5.7).
+//    (`minRexmitTimeout`), and 3 s again after a SYN timeout (section 5.7). Known defect: the go-back after a retransmission timeout takes an RTT sample from a retransmitted segment, against Karn's algorithm.
 //    Linux, by parameter: the RTO of Linux, in which the minimum bounds the
 //    variance term (`rtoVarianceFloor`, with `minRexmitTimeout` = 200 ms), and an
 //    estimator that starts from the round trip of the handshake
@@ -290,8 +290,8 @@ import inet.transportlayer.contract.ITcp;
 //    smaller window a duplicate ACK (`duplicateAckWindowRule`).
 //
 //  - RFC 3390 - Increasing TCP's Initial Window
-//    The default initial window (`initialWindow = "rfc3390"`), the upper bound of
-//    RFC 5681 section 3.1. `initialWindow = "rfc2001"` gives one segment.
+//    The default initial window (`initialWindow = "rfc3390"`): min(4*SMSS, max(2*SMSS, 4380 bytes)). Known defect: for an SMSS from 1095 to 1460 bytes it is above the
+//    upper bound 3*SMSS of RFC 5681 section 3.1 (4380 against 4344 bytes for an SMSS of 1448). `initialWindow = "rfc2001"` gives one segment.
 //
 //  - RFC 6928 - Increasing TCP's Initial Window (experimental)
 //    IW10, which Linux uses (`initialWindow = "rfc6928"`). A route value can
@@ -374,7 +374,7 @@ import inet.transportlayer.contract.ITcp;
 //    ECN negotiation on the handshake, ECE and CWR, and CE processing. By default
 //    a host answers an ECN request and requests nothing (`tcpEcnMode =
 //    "passive"`, as Linux `tcp_ecn = 2`), as RFC 9293 SHLD-8 asks for an
-//    implementation; "rfc3168" also requests ECN.
+//    implementation; "rfc3168" also requests ECN. Known defect: ~TcpTahoe, ~TcpVegas, ~TcpWestwood and ~TcpNoCongestionControl negotiate ECN but ignore ECE (section 6.1.2).
 //    Linux, by parameter: no wait for the retransmission timer after an ECN-Echo
 //    at a congestion window of one segment (`eceAtOneSegment`).
 //

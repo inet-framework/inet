@@ -15,7 +15,7 @@ package inet.transportlayer.tcp;
 // It sets each parameter that selects a behavior of Linux, and the values of
 // Linux where the RFCs give none. The packetdrill suite of inet-gpl compares
 // it with Linux 7.1.3. The ticks of the RACK reordering timer are those of a
-// kernel with HZ=250.
+// kernel with HZ=250. Known differences from Linux 7.1.3: the first window is 65535, where Linux offers 64240 for an MSS of 1460; parts of the receive buffer of Linux (truesize, the clamp, the growth of the window) and of its adaptive delayed ACK are not modeled; an active open fails after about 11 s, where Linux needs about 131 s (see synLinearTimeouts); the full list is in doc/project/evidence/model/tcp/state.md.
 //
 // @see ~Tcp, ~LegacyTcp
 //
