@@ -60,6 +60,11 @@ The candidates without a test that the groups of S9 found are in the S9 notes of
 paragraphs "Candidates of group N without a test", and the candidates of R20, R21 and R23 in its section 8) and on the
 evidence pages `s9-groupN-evidence.md` of the evidence folder. Step M5 sorts them.
 
+The final check S10 of that plan found one more candidate (decision R25): with an SMSS of 1448, the default
+`initialWindow = "rfc3390"` gives an initial window of 4380 bytes (RFC 3390). RFC 5681 bounds it at 3 × SMSS = 4344
+bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 5681 section 3.1" (result
+`s10r-09.md` of the review folder).
+
 ## 4. Steps
 
 - [ ] **M1 Tests of items 1 to 8.** One agent writes a failing test for each item (or shows that the model is right, and
@@ -71,7 +76,28 @@ evidence pages `s9-groupN-evidence.md` of the evidence folder. Step M5 sorts the
   these classes; a failing test; the repair.
 - [ ] **M5 The candidates.** A list of each candidate with its source; the user chooses which get a test here, which go
   to another plan, and which are closed.
+- [ ] **M6 The own value of the delayed ACK** (decision R25 of the plan of the test repairs). 45 tests turn the delayed
+  ACK off with `delayedAcksEnabled = false`, which breaks SHLD-18 (rfc9293.txt:2326). The rule of a test forbids that
+  own value unless it is the subject of the test (decided point 8 of the review). The first review gave these tests OK
+  before that rule. The final check S10 repaired the 9 tests of its review set in the same way. For each test: use
+  `delayedAckFrameCount = 1` (SHLD-19) where the scenario needs an ACK for each segment, or drop the line; re-pin a
+  changed output with its source; black-box review. `TcpDelayedAcksEnabledOff` keeps the value, because it is its
+  subject, and `tcp_prr_1` keeps it by decision R11. The list (under `tests/`, file
+  `runs/s10/delayed-ack-off-m6.txt` of the evidence folder):
+  - module: tcp_ack_seq_1, tcp_dctcp_inferred_sack_1, tcp_dctcp_sack_recovery_1, tcp_dsack_1, tcp_dsack_2,
+    tcp_dsack_3, tcp_ecn_echo_2, tcp_path_mtu_1, tcp_rcvbuf_1, tcp_rcvbuf_2, tcp_rcvbuf_autotune_2, tcp_rcvbuf_grow_1,
+    tcp_rcvbuf_grow_2, tcp_rcvbuf_lock_1, tcp_rcvbuf_lock_2, tcp_rcvbuf_lock_3, tcp_rcvbuf_shrink_1,
+    tcp_rcvbuf_shrink_2, tcp_rcvbuf_shrink_3, tcp_rcvbuf_shrink_4, tcp_rcvbuf_truesize_1, tcp_rexmit_boundaries_1,
+    tcp_rexmit_boundaries_2, tcp_rto_params_2, tcp_sack_1, tcp_sack_3, tcp_sack_inflight_1, tcp_tahoe_sack_1,
+    tcp_window_update_read_1;
+  - protocol/tcp/parameter: congestion/TcpVegasAlphaLinux, congestion/TcpVegasAlphaZero,
+    congestion/TcpVegasGammaOther, send/TcpSwsOverrideAfterRtoRfcLower;
+  - protocol/tcp/rfc: Rfc5681SsthreshRecordedAtHystartExit, Rfc6298KarnsRuleFastRetransmit,
+    Rfc6298TimerAfterFastRetransmit, Rfc6298TimerInRackRecovery, Rfc6675DuplicateAckWithData,
+    Rfc8985RackMinRttSendTimes, Rfc8985ReorderingTimerInRecovery, Rfc8985TailLossProbeLastSegment,
+    Rfc9293SwsOverridePeerData, Rfc9293SwsOverrideWindowUpdate, Rfc9937PrrBudgetWithSackOption,
+    Rfc9937PrrNoSlowStartAfterLoss.
 
 ## 5. Decisions
 
-None yet. The decisions D2 to D4 and R1 to R24 of the plan of the test repairs hold here.
+None yet. The decisions D2 to D4 and R1 to R25 of the plan of the test repairs hold here.
