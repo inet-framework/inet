@@ -1783,6 +1783,15 @@ uint32_t TcpConnection::sendSegment(uint32_t bytes)
     if (seqLess(state->snd_nxt, state->snd_max) && bytes > state->snd_max - state->snd_nxt)
         bytes = state->snd_max - state->snd_nxt;
 
+    // ... and it ends before a segment that the receiver SACKed: the sender marks "all segments
+    // in the retransmission queue that are wholly contained within" a SACK block, and "will skip
+    // that segment during any later retransmission" (RFC 2018 section 5, rfc2018.txt:310-321).
+    // Linux collapses no SACKed skb into a retransmission (tcp_can_collapse(),
+    // tcp_output.c:3498-3500), and a SACK of a part of an skb tags it only at MSS boundaries
+    // (tcp_match_skb_to_sack()).
+    if (state->sack_enabled && seqLess(state->snd_nxt, state->snd_max))
+        bytes = rexmitQueue->getStartOfNextSackedSegment(state->snd_nxt, state->snd_nxt + bytes) - state->snd_nxt;
+
     // ... and it honors the ORIGINAL segment boundaries: Linux's rtx queue
     // holds whole skbs, and tcp_retrans_try_collapse merges only ENTIRE
     // adjacent sent skbs that fit cur_mss together -- it never splits the
