@@ -1,0 +1,3 @@
+TCP keeps the window rule of RFC 5681 after a retransmission timeout with SACK
+
+With SACK and bytesInFlightRule = "rfc", the default, the retransmissions after a timeout skip the data that the receiver SACKed, but the skipped data did not count in the room of the window, so Tcp sent data above SND.UNA plus cwnd, against the MUST NOT of RFC 5681 section 2. Now the skipped data takes room of the window; bytesInFlightRule = "linux" keeps the count of the packets in flight of Linux. Simulations with SACK and retransmission timeouts change.

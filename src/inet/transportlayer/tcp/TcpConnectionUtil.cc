@@ -2164,6 +2164,27 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
             heldRecordEnd = *boundary;
     }
     auto endsHeldRecord = [&] (uint32_t bytes) { return seqGreater(heldRecordEnd, state->snd_nxt) && seqLE(heldRecordEnd, state->snd_nxt + bytes); };
+    // bytesInFlightRule "rfc": the go-back after a timeout with SACK skips the data that the
+    // receiver SACKed or that went again already (sendSegment()), but RFC 5681 section 2
+    // limits the highest sequence number sent to SND.UNA plus the smaller of cwnd and rwnd
+    // (rfc5681.txt:152-154), and the pipe of RFC 6675 does not replace that rule after a
+    // timeout (rfc6675.txt:535-541). So the skipped data takes room too; "linux" counts only
+    // the packets in flight, as Linux tcp_packets_in_flight().
+    auto skipAfterRto = [&] () {
+        if (state->linuxBytesInFlight || !state->sack_enabled || !state->afterRto)
+            return;
+        uint32_t skipped = rexmitQueue->checkRexmitQueueForSackedOrRexmittedSegments(state->snd_nxt);
+        if (skipped == 0)
+            return;
+        EV_INFO << "Skipping " << skipped << " bytes from snd_nxt=" << state->snd_nxt << " after the timeout: they take room of the window\n";
+        state->snd_nxt += skipped;
+        if (seqGE(state->snd_nxt, state->snd_max))
+            state->afterRto = false; // the go-back is complete, as in sendSegment()
+        bytesToSend = skipped < bytesToSend ? bytesToSend - skipped : 0;
+        effectiveWin -= skipped;
+        buffered -= skipped;
+    };
+    skipAfterRto();
     while (bytesToSend >= effectiveMss) {
         bool newData = seqGE(state->snd_nxt, oldSndMax);
         state->pushThisSegment = (newData && burstSegs > 1 && newSegIdx % burstSegs == burstSegs - 1) || endsHeldRecord(effectiveMss);
@@ -2179,6 +2200,7 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
         bytesToSend -= sentBytes;
         effectiveWin -= sentBytes;
         buffered -= sentBytes;
+        skipAfterRto();
     }
 
     // MSG_EOR: a record that ends in the partial segment at the end cannot become
