@@ -57,9 +57,10 @@ void Rfc6582Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
     //      outstanding.  This is termed "deflating" the window. ...
     //      Exit the fast recovery procedure."
     if (seqGE(state->snd_una - 1, state->recover)) {
-        // option (1): without Proportional Rate Reduction, option (2) can send a burst
+        // option (1): without Proportional Rate Reduction, option (2) can send a burst;
+        // max(FlightSize, SMSS) keeps at least two segments when less than one is outstanding
         uint32_t flight_size = state->snd_max - state->snd_una;
-        state->snd_cwnd = std::min(state->ssthresh, flight_size + state->snd_mss);
+        state->snd_cwnd = std::min(state->ssthresh, std::max(flight_size, state->snd_mss) + state->snd_mss);
         EV_INFO << "Fast Recovery - Full ACK received: Exit Fast Recovery, setting cwnd to " << state->snd_cwnd << "\n";
         conn->emit(cwndSignal, state->snd_cwnd);
         state->cwndInflation = 0;
