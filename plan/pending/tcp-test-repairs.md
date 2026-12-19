@@ -1649,6 +1649,23 @@ The second session (from 2026-12-09) works on another machine, with other places
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
+  - The review set (2026-12-19, `scripts/s10_review_set.py` of the evidence folder): of the 653 test
+    files that commits of this plan changed and that exist on master 7c76c545c6, 561 have an OK
+    verdict for their text. 92 do not: 48 changed after their OK verdict, 40 have a last verdict that
+    is not OK, and 4 were never reviewed.
+  - The review (12 Opus reviewers, packets `s10r-01` to `s10r-12`, 1.77 M tokens): 68 OK, 8 WRONG,
+    6 WEAK, 1 SELF-REPORT, 5 OVERSPEC, 3 MISLABEL and 1 UNCLEAR. No finding is a new model defect.
+    The kinds of the 24 findings:
+    1. The own value `delayedAcksEnabled = false` (SHLD-18, decided point 8), in 9 tests.
+    2. A false text, in 4 tests.
+    3. A range of a parameter that the NED does not state (DcTcp `g`, TcpCubic `hystartDetect` and
+       `hystartLowWindow`), in 3 tests.
+    4. A weak oracle, in 8 tests.
+    5. An overspecified oracle, in 3 tests: the window of an abort RST, the order of the AccECN
+       option, and the recover rule for TcpReno.
+  - One model candidate: with an SMSS of 1448, `initialWindow = "rfc3390"` gives 4380 bytes, above
+    the bound 3 × SMSS of RFC 5681 that `Tcp.ned` names. It moved to M5 of the plan of the model
+    findings (R25).
 
 After each stage: rebase, run the module suite and the TCP tests, compare with the S0 baseline,
 commit, and report to the user. A new failure that the stage did not plan is a defect of the
@@ -1986,6 +2003,13 @@ Settled by the user on 2026-12-09:
   work, not repairs of existing tests, so they move to the new plan
   [tcp-model-findings.md](tcp-model-findings.md), with the candidates without a test of the groups;
   S9 has no open item, and step S10 follows.
+
+- **R25 The scope of the repairs of S10** (2026-12-19, "c"): the review of S10 found 24 tests with a
+  finding (the notes of S10). This plan repairs these 24 tests. 45 other tests turn the delayed ACK
+  off with the own value `delayedAcksEnabled = false` (SHLD-18). They are outside the review set of
+  S10, because the first review gave them OK before decided point 8. Their sweep moves to step M6 of
+  [tcp-model-findings.md](tcp-model-findings.md). The model candidate of the initial window moves to
+  its step M5. The budget of S10 is about 3.1 M tokens.
 
 No decision is open.
 
