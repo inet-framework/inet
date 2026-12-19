@@ -58,11 +58,9 @@ breaks an RFC rule names that rule):
 
 None of these has a failing test yet; each is in the backlog.
 
-- **ECN.** `TcpTahoe`, `TcpVegas`, `TcpWestwood` and `TcpNoCongestionControl` negotiate ECN but ignore ECE: no cut and
-  no CWR (RFC 3168 section 6.1.2). With the default `tcpEcnMode = "passive"` a host answers an ECN request, so a peer
-  that requests ECN gets this behavior. `DcTcp` drops a pending CWR at each window end (RFC 3168); it may ignore the CE
-  feedback of the ACK that ends its observation window (RFC 8257; not checked since the DCTCP repairs of S9). AccECN
-  sends no increment-triggered ACK (RFC 9768); the ACE value of the plain ACK in SYN-RECEIVED is not checked.
+- **ECN.** `DcTcp` drops a pending CWR at each window end (RFC 3168); it may ignore the CE feedback of the ACK that ends
+  its observation window (RFC 8257; not checked since the DCTCP repairs of S9). AccECN sends no increment-triggered ACK
+  (RFC 9768); the ACE value of the plain ACK in SYN-RECEIVED is not checked.
 - **Loss recovery.** The go-back after a retransmission timeout takes an RTT sample from a retransmitted segment, against
   Karn's algorithm (RFC 6298). Newly SACKed segments older than the RACK reference do not set RACK.rtt (RFC 8985). A SACK
   block that ends inside a segment sets no SACK bit. The reordering window of RACK counts SACKed bytes divided by the
@@ -108,7 +106,9 @@ None of these has a failing test yet; each is in the backlog.
   the ACK covers recover (as RFC 6582 and Linux; RFC 5681 leaves it free); the checked ranges of `DcTcp.g`,
   `TcpCubic.hystartDetect`, `TcpCubic.hystartLowWindow` and the thresholds of `TcpVegas`; the timestamps come from a
   millisecond clock without the random offset of Linux; RACK orders the sends of one simulation time by their events,
-  because the events of one time share its timestamp.
+  because the events of one time share its timestamp; `TcpTahoe`, `TcpVegas`, `TcpWestwood` and `TcpNoCongestionControl`,
+  which make no cut at an ECN-Echo, decline ECN in each `tcpEcnMode`, with a warning in the log in the modes that request
+  ECN (RFC 3168 lets a host decline; each congestion control of Linux reacts to ECN-Echo).
 - **Where Linux departs from the RFC and the default follows the RFC**: the full ACK of NewReno takes option (1) of RFC
   6582, where Linux takes option (2); the default Nagle algorithm is that of RFC 9293, where Linux uses the variant of
   Minshall (`minshallNagle`); when a probe timeout expires with a probe in flight, the RTO is armed again from that

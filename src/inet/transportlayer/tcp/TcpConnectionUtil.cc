@@ -1205,6 +1205,17 @@ void TcpConnection::configureStateVariables()
         state->ecnMode = TCP_ECN_MODE_ACCECN_PASSIVE;
     else
         state->ecnMode = TCP_ECN_MODE_OFF;
+    // RFC 3168 section 6.1.1: an ECN-setup SYN or SYN-ACK says that the host "will respond to
+    // incoming packets that have ECE set by reducing the congestion window and setting CWR when
+    // appropriate" (rfc3168.txt:811-818), so a flavour without that reaction declines ECN, which
+    // section 6.1.1 allows. A mode that requests ECN gets a warning, as SACK below; the passive
+    // modes, the default among them, decline silently.
+    if (state->ecnMode != TCP_ECN_MODE_OFF && !tcpAlgorithm->supportsEcn()) {
+        if (state->ecnMode == TCP_ECN_MODE_RFC3168 || state->ecnMode == TCP_ECN_MODE_ACCECN)
+            EV_WARN << "tcpEcnMode=\"" << tcpEcnMode << "\" but tcpAlgorithmClass=\"" << tcpAlgorithm->getClassName()
+                    << "\" does not react to ECN-Echo; disabling ECN for this connection\n";
+        state->ecnMode = TCP_ECN_MODE_OFF;
+    }
     state->ecnWillingness = state->ecnMode != TCP_ECN_MODE_OFF;
     state->accEcnOptionEnabled = tcpMain->par("accEcnOptionEnabled");
     int dupthresh = tcpMain->par("dupthresh");

@@ -8,7 +8,7 @@ package inet.transportlayer.tcp.flavours;
 
 //
 // Vegas, after its paper (Brakmo and Peterson, IEEE JSAC 13(8), 1995): the
-// window follows the difference of the expected and the actual rate. Known defect: it negotiates ECN but ignores ECE, so it makes no cut and sends no CWR (RFC 3168 section 6.1.2); with the default tcpEcnMode "passive" of ~Tcp, a peer that requests ECN gets this behavior. Known defect: at a timeout the threshold is min(cwnd, send window)/2, where RFC 5681 gives FlightSize/2.
+// window follows the difference of the expected and the actual rate. It makes no cut and sends no CWR at an ECN-Echo (RFC 3168 section 6.1.2), so it declines ECN, as the host that requests it and as the host that answers, whatever tcpEcnMode of ~Tcp says, with a warning in the log when tcpEcnMode requests ECN ("rfc3168", "accecn"): an ECN-setup SYN or SYN-ACK promises that reaction (section 6.1.1). Known defect: at a timeout the threshold is min(cwnd, send window)/2, where RFC 5681 gives FlightSize/2.
 //
 simple TcpVegas extends TcpAlgorithm
 {

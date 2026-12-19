@@ -209,6 +209,14 @@ class INET_API TcpAlgorithm : public SimpleModule
     virtual bool needsEcn() const { return false; }
 
     /**
+     * Whether this flavour reacts to ECN-Echo as RFC 3168 section 6.1.2 asks, with a
+     * cut of the congestion window and CWR. An ECN-setup SYN or SYN-ACK says that the
+     * host will (section 6.1.1), so a flavour that returns false declines ECN, as the
+     * host that requests it and as the host that answers, whatever tcpEcnMode says.
+     */
+    virtual bool supportsEcn() const { return true; }
+
+    /**
      * Called after we received an ACK for data not yet sent.
      * According to RFC 9293 this function should send an ACK.
      */

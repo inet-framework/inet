@@ -374,7 +374,7 @@ import inet.transportlayer.contract.ITcp;
 //    ECN negotiation on the handshake, ECE and CWR, and CE processing. By default
 //    a host answers an ECN request and requests nothing (`tcpEcnMode =
 //    "passive"`, as Linux `tcp_ecn = 2`), as RFC 9293 SHLD-8 asks for an
-//    implementation; "rfc3168" also requests ECN. Known defect: ~TcpTahoe, ~TcpVegas, ~TcpWestwood and ~TcpNoCongestionControl negotiate ECN but ignore ECE (section 6.1.2).
+//    implementation; "rfc3168" also requests ECN. ~TcpTahoe, ~TcpVegas, ~TcpWestwood and ~TcpNoCongestionControl make no cut at an ECN-Echo (section 6.1.2), so they decline ECN in each mode, with a warning in the modes that request it.
 //    Linux, by parameter: no wait for the retransmission timer after an ECN-Echo
 //    at a congestion window of one segment (`eceAtOneSegment`).
 //
@@ -566,7 +566,7 @@ simple Tcp extends SimpleModule like ITcp
         bool seedRttFromHandshake = default(false); // Seed the RTT estimator (srtt/rttvar/RTO) from the SYN<->SYN-ACK exchange, as Linux does. The first-flight RTO becomes RTT-scaled instead of the initial RTO.
 
         // Explicit Congestion Notification (ECN, AccECN)
-        string tcpEcnMode @mutable @enum("off","passive","rfc3168","accecn","accecn-passive") = default("passive"); // ECN: "off": no ECN; "passive": answer an ECN-setup SYN (RFC 3168), but request no ECN in an active open (Linux tcp_ecn=2, its default); "rfc3168": request and answer ECN; "accecn": request Accurate ECN (RFC 9768), and answer it and ECN; "accecn-passive": answer Accurate ECN and ECN, but request nothing. Each connection reads it at its open
+        string tcpEcnMode @mutable @enum("off","passive","rfc3168","accecn","accecn-passive") = default("passive"); // ECN: "off": no ECN; "passive": answer an ECN-setup SYN (RFC 3168), but request no ECN in an active open (Linux tcp_ecn=2, its default); "rfc3168": request and answer ECN; "accecn": request Accurate ECN (RFC 9768), and answer it and ECN; "accecn-passive": answer Accurate ECN and ECN, but request nothing. Each connection reads it at its open. A tcpAlgorithmClass that makes no cut at an ECN-Echo (TcpTahoe, TcpVegas, TcpWestwood, TcpNoCongestionControl) declines ECN in each mode, with a warning in "rfc3168" and "accecn"
         string eceAtOneSegment @enum("rfc","linux") = default("rfc"); // the response of the classic algorithm classes to an ECN-Echo at a congestion window of one segment, which cannot halve. "rfc": reset the retransmission timer and send no new data until it expires, as RFC 3168 section 6.1.2 says ("The sending TCP will then be able to send a new packet only when the retransmit timer expires"); "linux": neither, as Linux, which enters CWR and sends new data as the ACKs arrive (tcp_enter_cwr(), tcp_cwnd_reduction())
         bool accEcnOptionEnabled @mutable = default(true); // AccECN: send the AccECN option, which gives the byte counts of each ECN codepoint (RFC 9768 section 3.2.3: RECOMMENDED); false: only the ACE field (Linux tcp_ecn_option=0). Each connection reads it at its open
         // Linux behaviors (no RFC)
