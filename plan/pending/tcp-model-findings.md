@@ -89,10 +89,18 @@ bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 56
   - New candidates for M5: the go-back after an RTO measures the RTT of a retransmitted segment (Karn,
     rfc6298.txt:184-187); with rule "linux" the skipped data of the go-back does not count against rwnd; `markLost()`
     keeps the retransmitted mark of a region that was not lost.
-- [ ] **M2 Repairs of items 1 to 8**, as a group of S9: preview, decisions, review, gate A, landing, gate B.
+- [x] **M2 Repairs of items 1 to 8**, as a group of S9: preview, decisions, review, gate A, landing, gate B.
   - Gate A approved on 2026-12-19 (R26). The landing: one commit for each item with its test, its release note and the
     re-records of its moved results; item 6 in two commits (the helper of the queue, then the cap), so that each
     commit that moves a baseline has a small cause.
+  - Landed through #1742 on 2026-12-19 (master `5f50a24e3c`, 9 commits, range-diff equal): `e2fb6460ab` (item 1),
+    `c89dfdac42` (2), `7259b893c6` (3), `db5f1905b5` (4), `a153ae78ec` (5), `f99411dc65` (the helper of item 6),
+    `fcb79d56cc` (6), `303a73b35a` (7) and the plan commit. 21 fingerprint runs and 14 statistical tests were recorded
+    at items 2, 3, 4 and 6 (item 4 moves 13 statistical tests, not the 12 of the preview, and acts in every recovery
+    with RACK, not only after a tail loss probe); the statistics commits f9267e531e, b5795998d6, 550af317fa and
+    6e7a69c0ff are on statistics master with the mark d1e8c8cf. Gates: the suites at each commit, the new tests fail at
+    their parents, the attribution, packetdrill 303 PASS and the 3 failures of master, check-pull-request.sh --pr 1742.
+    Done.
 - [ ] **M3 Item 9**, the first window of LinuxTcp: a failing test, the measure of its reach in the LinuxTcp tests and in
   packetdrill, the repair, and `tcp_linux_defaults_1` without its own value.
 - [ ] **M4 Item 10**, the classes that ignore ECE: the user decides between a reaction to ECE (with CWR) and no ECN for
