@@ -784,10 +784,9 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
         simtime_t rtt = simTime() - xmit;
         if (region.transmitCount > 1 && isRackRttAmbiguous(rtt))
             continue;
-        if (xmit > state->rackXmitTime
-            || (xmit == state->rackXmitTime && seqGreater(region.endSeqNum, state->rackEndSeq)))
-        {
+        if (isSentAfter(xmit, region.lastSentEvent, region.endSeqNum, state->rackXmitTime, state->rackXmitEvent, state->rackEndSeq)) {
             state->rackXmitTime = xmit;
+            state->rackXmitEvent = region.lastSentEvent;
             state->rackEndSeq = region.endSeqNum;
             state->rackRtt = rtt;
             if (!fromReoTimer)
@@ -854,9 +853,7 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
         // A lost region already awaiting (re)transmission needs nothing.
         if (region.lost && !region.rexmitted)
             continue;
-        bool earlier = (region.lastSentTime < state->rackXmitTime)
-            || (region.lastSentTime == state->rackXmitTime && seqLE(region.endSeqNum, state->rackEndSeq));
-        if (!earlier)
+        if (isSentAfter(region.lastSentTime, region.lastSentEvent, region.endSeqNum, state->rackXmitTime, state->rackXmitEvent, state->rackEndSeq))
             continue;
         simtime_t remaining = state->rackRtt + reoWnd - (simTime() - region.lastSentTime);
         if (remaining <= 0) {
@@ -941,9 +938,11 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
     // the most recently sent segment that this ACK has delivered so far: the reference, if
     // the SACK option of this ACK advanced it
     simtime_t newestXmit = -1;
+    eventnumber_t newestEvent = 0;
     uint32_t newestEndSeq = 0;
     if (rackAdvancedBySackOption && state->newSackInSegment) {
         newestXmit = state->rackXmitTime;
+        newestEvent = state->rackXmitEvent;
         newestEndSeq = state->rackEndSeq;
     }
     for (const auto& region : rexmitQueue->rexmitQueue) {
@@ -972,18 +971,18 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
         // sequence order (tcp_rack_advance(), tcp_input.c:1603), so an older segment whose
         // ACK the receiver delayed gives a longer RACK.rtt there, and RACK marks later.
         // rackRttOrder "linux" keeps that order.
-        if (state->linuxRackRttOrder || newestXmit < 0 || xmit > newestXmit
-            || (xmit == newestXmit && seqGreater(region.endSeqNum, newestEndSeq)))
+        if (state->linuxRackRttOrder || newestXmit < 0
+            || isSentAfter(xmit, region.lastSentEvent, region.endSeqNum, newestXmit, newestEvent, newestEndSeq))
         {
             newestXmit = xmit;
+            newestEvent = region.lastSentEvent;
             newestEndSeq = region.endSeqNum;
             state->rackRtt = rtt;
         }
         rackAdvancedByCumulativeAck = true;
-        if (xmit > state->rackXmitTime
-            || (xmit == state->rackXmitTime && seqGreater(region.endSeqNum, state->rackEndSeq)))
-        {
+        if (isSentAfter(xmit, region.lastSentEvent, region.endSeqNum, state->rackXmitTime, state->rackXmitEvent, state->rackEndSeq)) {
             state->rackXmitTime = xmit;
+            state->rackXmitEvent = region.lastSentEvent;
             state->rackEndSeq = region.endSeqNum;
         }
     }
@@ -998,6 +997,25 @@ bool Rfc6675Recovery::isRackRttAmbiguous(simtime_t rtt) const
     // segment that RFC 8985 takes last, the most recently sent one, gives RACK.rtt the
     // RTT of a spurious retransmission, which "could be vastly underestimated".
     return state->minRtt == SIMTIME_ZERO || rtt < state->minRtt;
+}
+
+bool Rfc6675Recovery::isSentAfter(simtime_t t1, eventnumber_t e1, uint32_t seq1, simtime_t t2, eventnumber_t e2, uint32_t seq2)
+{
+    // RACK_sent_after() (rfc8985.txt:680-692) compares the send times, and the end sequence
+    // numbers when the times are equal, "e.g., due to clock granularity limits". The events of
+    // one simulation time share its timestamp, but they come one after another: a segment that
+    // a later ACK of the same time retransmits was sent after the new data that an earlier ACK
+    // sent, and the sequence order would make it older, so that the SACK of the new data marks
+    // it lost and it goes again (a D-SACK shows the spurious retransmission). Linux reads its
+    // clock again for each incoming segment and each write (tcp_mstamp_refresh(),
+    // tcp_input.c:6477, tcp_output.c:2975), so its sends of one incoming segment share a time
+    // and the sequence order (tcp_skb_sent_after(), include/net/tcp.h:1461-1464) orders them;
+    // the event of the send plays that clock here.
+    if (t1 != t2)
+        return t1 > t2;
+    if (e1 != e2)
+        return e1 > e2;
+    return seqGreater(seq1, seq2);
 }
 
 void Rfc6675Recovery::rackDetectAfterCumulativeAck()
