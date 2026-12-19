@@ -1,0 +1,104 @@
+%description:
+Tests that RACK (RFC 8985) orders two sends of one simulation time by the
+events that made them. RACK marks a segment lost when a segment "that was
+sent later has been delivered" and the reordering window has passed
+(rfc8985.txt:822-826); RACK_sent_after() compares the send times and breaks a
+tie by the sequence numbers (rfc8985.txt:680-692, 869-872), "since high-speed
+networks often have multiple segments with identical timestamps", the segments
+of one burst. The client sends 10000 bytes in segments of 500, and the tester
+deletes 3501:4001. The seven SACKs of the next segments reach the client at
+one time: at the first two, Limited Transmit sends 7501:8001 and 8001:8501
+(rfc3042.txt:128-140), and at the third RACK marks 3501:4001 lost and the
+fast recovery retransmits it. The retransmission comes after the new data,
+from a later ACK, though at the same time. So the SACK of 7501:8001 does not
+mark it lost, as the sequence order would, and it is not sent again; its ACK
+ends the recovery, and new data follows. Linux reads its clock again for each
+incoming segment (tcp_mstamp_refresh(), tcp_input.c:6477), so its sends at two
+ACKs have two times, and only the sends of one ACK share a time and the
+sequence order (tcp_skb_sent_after(), include/net/tcp.h:1461-1464).
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+*.tcptester.script="A9 delete"  # 3501:4001
+
+*.cli_app.active = true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=0s
+*.cli_app.sendBytes = 10000B
+*.cli_app.sendScript=""
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.delayedAckFrameCount = 1  # the delayed ACK (RFC 1122) with an ACK for each full-sized segment, which RFC 9293 SHLD-19 allows (rfc9293.txt:2328-2332)
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The links have no data rate, so the receiver gets A010 to A016 at one time and sends B009 to B015 at once (out of
+%# order, rfc5681.txt:637-639), and they reach the client at t=0.020. B009 and B010 are the first two duplicate ACKs, and
+%# the receive window allows 8501, so Limited Transmit sends A017 and A018 (rfc3042.txt:128-140). At B011 three segments
+%# are SACKed and no reordering was seen, so the reordering window of RACK is 0 (rfc8985.txt:815-821), and 3501:4001,
+%# sent before the SACKed segments, is lost (rfc8985.txt:875-885): the fast recovery retransmits it (A019). The tester
+%# sees the three segments 1 ms later, in the order of their sends. B016 SACKs A017; RACK.segment is then A017
+%# (rfc8985.txt:646-653), and A019 was sent after it, at the later ACK B011, so it is not lost (rfc8985.txt:822-826).
+%# B018 acknowledges 8501 and ends the recovery; cwnd is ssthresh, half the 4000 bytes in flight at the start of the
+%# recovery without the Limited Transmit data (rfc5681.txt:379, 483-486), 2000, and the client sends the last 1500 bytes
+%# (A020 to A022). No segment is sent twice, and no ACK reports a duplicate (rfc2883.txt:178-181).
+%contains: postrun-command(1).out
+[0.019 B015] A.1000 < B.2000: A 501:501(0) ack 3501 win 5000   Option(s): NOP NOP SACK[4001,7501)
+[0.021 A017] A.1000 > B.2000: A 7501:8001(500) ack 501 win 5000
+[0.021 A018] A.1000 > B.2000: A 8001:8501(500) ack 501 win 5000
+[0.021 A019] A.1000 > B.2000: A 3501:4001(500) ack 501 win 5000
+[0.023 B016] A.1000 < B.2000: A 501:501(0) ack 3501 win 5000   Option(s): NOP NOP SACK[4001,8001)
+[0.023 B017] A.1000 < B.2000: A 501:501(0) ack 3501 win 5000   Option(s): NOP NOP SACK[4001,8501)
+[0.023 B018] A.1000 < B.2000: A 501:501(0) ack 8501 win 5000
+[0.025 A020] A.1000 > B.2000: A 8501:9001(500) ack 501 win 5000
+[0.025 A021] A.1000 > B.2000: A 9001:9501(500) ack 501 win 5000
+[0.025 A022] A.1000 > B.2000: A P 9501:10001(500) ack 501 win 5000
+[0.027 B019] A.1000 < B.2000: A 501:501(0) ack 9001 win 5000
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

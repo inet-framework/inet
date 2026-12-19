@@ -1,0 +1,3 @@
+TCP RACK orders the transmissions of one simulation time by their events
+
+RACK compared the transmission times of two segments, and the sequence numbers when the times were equal. Segments that two acknowledgments of one simulation time send get the same time, so a retransmission sent after new data counted as older, the acknowledgment of the new data marked it lost, and it was sent again. Now the event of each transmission orders the transmissions of one time, as Linux reads its clock again for each incoming segment, and the sequence numbers break the tie only within one event. Simulations in which several acknowledgments arrive at one time, for example over links without a data rate, change.

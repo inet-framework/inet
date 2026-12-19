@@ -95,6 +95,14 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     virtual bool isRackRttAmbiguous(simtime_t rtt) const;
 
     /**
+     * RFC 8985 RACK_sent_after(): whether a send at (t1, e1) of the segment that ends at
+     * seq1 came after a send at (t2, e2) of the one that ends at seq2. The event of the
+     * send orders the sends of one simulation time; the sequence order breaks the tie only
+     * within one event.
+     */
+    static bool isSentAfter(simtime_t t1, eventnumber_t e1, uint32_t seq1, simtime_t t2, eventnumber_t e2, uint32_t seq2);
+
+    /**
      * RFC 8985 section 6.2 step 5 after SND.UNA moved, when the cumulative ACK advanced
      * the reference of RACK (Linux tcp_fastretrans_alert() -> tcp_rack_mark_lost()).
      */

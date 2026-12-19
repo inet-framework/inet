@@ -137,6 +137,7 @@ void TcpSackRexmitQueue::enqueueSentData(uint32_t fromSeqNum, uint32_t toSeqNum)
         region.sacked = false;
         region.rexmitted = false;
         region.firstSentTime = region.lastSentTime = simTime();
+        region.lastSentEvent = getSimulation()->getEventNumber();
         region.transmitCount = 1;
         rexmitQueue.push_back(region);
         found = true;
@@ -162,6 +163,7 @@ void TcpSackRexmitQueue::enqueueSentData(uint32_t fromSeqNum, uint32_t toSeqNum)
         while (i != rexmitQueue.end() && seqLE(i->endSeqNum, toSeqNum)) {
             i->rexmitted = true;
             i->lastSentTime = simTime();
+            i->lastSentEvent = getSimulation()->getEventNumber();
             i->transmitCount++;
             fromSeqNum = i->endSeqNum;
             found = true;
@@ -184,6 +186,7 @@ void TcpSackRexmitQueue::enqueueSentData(uint32_t fromSeqNum, uint32_t toSeqNum)
             // RACK's Karn check and Vegas' RTT sampling
             region.firstSentTime = beforeEnd ? i->firstSentTime : simTime();
             region.lastSentTime = simTime();
+            region.lastSentEvent = getSimulation()->getEventNumber();
             region.transmitCount = beforeEnd ? i->transmitCount + 1 : 1;
             rexmitQueue.insert(i, region);
             found = true;

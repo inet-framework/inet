@@ -30,6 +30,7 @@ class INET_API TcpSackRexmitQueue
         bool rexmitted; // indicates whether region has already been retransmitted by data sender
         simtime_t firstSentTime = 0; // time this region was first transmitted (RACK/Vegas: original send time)
         simtime_t lastSentTime = 0; // time this region was most recently (re)transmitted (RACK: xmit time)
+        eventnumber_t lastSentEvent = 0; // the event of that transmission: RACK orders the sends of one time by it (Rfc6675Recovery::isSentAfter())
         uint16_t transmitCount = 0; // number of times this region has been transmitted (1 = never retransmitted)
     };
 
