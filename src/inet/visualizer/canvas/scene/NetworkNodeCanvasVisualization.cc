@@ -48,7 +48,7 @@ NetworkNodeCanvasVisualization::NetworkNodeCanvasVisualization(cModule *networkN
     submoduleBounds.height += 32; // KLUDGE extend bounds for submodule name label
     if (networkNode->hasPar("canvasImage") && strlen(networkNode->par("canvasImage")) != 0) {
         imageFigure = new cImageFigure("node");
-        imageFigure->setTooltip("This image represents a network node");
+        imageFigure->setTooltip("Network node");
         imageFigure->setTooltip("");
         imageFigure->setAssociatedObject(networkNode);
         imageFigure->setImageName(networkNode->par("canvasImage"));

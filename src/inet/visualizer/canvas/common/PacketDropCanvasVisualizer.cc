@@ -58,12 +58,12 @@ const PacketDropVisualizerBase::PacketDropVisualization *PacketDropCanvasVisuali
     labeledIconFigure->setZIndex(zIndex);
     labeledIconFigure->setPosition(canvasProjection->computeCanvasPoint(packetDrop->getPosition()));
     auto iconFigure = labeledIconFigure->getIconFigure();
-    iconFigure->setTooltip("This icon represents a packet dropped in a network node");
+    iconFigure->setTooltip("Dropped packet");
     iconFigure->setImageName(icon.substr(0, icon.find_first_of(".")).c_str());
     iconFigure->setTintColor(iconTintColorSet.getColor(packetDrop->getReason() % iconTintColorSet.getSize()));
     iconFigure->setTintAmount(iconTintAmount);
     auto labelFigure = labeledIconFigure->getLabelFigure();
-    labelFigure->setTooltip("This label represents the name of a packet dropped in a network node");
+    labelFigure->setTooltip("Name of a dropped packet");
     labelFigure->setFont(labelFont);
     labelFigure->setColor(labelColor);
     auto text = getPacketDropVisualizationText(packetDrop);

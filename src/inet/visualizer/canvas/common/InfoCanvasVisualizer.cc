@@ -41,7 +41,7 @@ InfoVisualizerBase::InfoVisualization *InfoCanvasVisualizer::createInfoVisualiza
 {
     auto figure = new BoxedLabelFigure("info");
     figure->setTags((std::string("info ") + tags).c_str());
-    figure->setTooltip("This label represents some module information");
+    figure->setTooltip("Module information");
     figure->setAssociatedObject(module);
     figure->setZIndex(zIndex);
     figure->setFont(font);
