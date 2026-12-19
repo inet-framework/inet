@@ -7,7 +7,7 @@
 package inet.transportlayer.tcp.flavours;
 
 //
-// DCTCP (RFC 8257): the window follows the share of the ECN-marked bytes. An observation window ends at the first ACK above DCTCP.WindowEnd (section 3.3, step 4), where Linux ends it at an ACK equal to it (tcp_dctcp.c). Its ECN-setup SYN, and the SYN-ACK and each RST of an ECN connection, carry ECT (section 3.6, SHOULD), against the MUST NOTs of RFC 3168 (see ecnMarkAll of ~Tcp).
+// DCTCP (RFC 8257): the window follows the share of the ECN-marked bytes. An observation window ends at the first ACK above DCTCP.WindowEnd (section 3.3, step 4), where Linux ends it at an ACK equal to it (tcp_dctcp.c). Its ECN-setup SYN, and the SYN-ACK and each RST of an ECN connection, carry ECT (section 3.6, SHOULD), against the MUST NOTs of RFC 3168 (see ecnMarkAll of ~Tcp). Known defects: a pending CWR is dropped at each window end (RFC 3168), and the ssthresh after a cut is max(3/4 cwnd, 2 MSS), where Linux takes the cut value.
 //
 simple DcTcp extends TcpAlgorithm
 {
