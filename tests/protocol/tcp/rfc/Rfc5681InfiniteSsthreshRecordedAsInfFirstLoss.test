@@ -28,7 +28,7 @@ that the connection set. On a connection that records the integer 4294967295, th
 
 FlightSize here includes the data that Limited Transmit sent at the first two duplicate ACKs, which RFC 5681
 leaves out of the calculation (rfc5681.txt:484-486). The bound is then larger by at most one segment, and it
-does not depend on S9 item 18 of plan/pending/tcp-test-repairs.md (the model counts that data at the start of
+does not depend on S9 item 18 of plan/done/tcp-test-repairs.md (the model counts that data at the start of
 a recovery): the subject of this test is the record of the threshold, not that rule.
 
 Expected result: PASS.
