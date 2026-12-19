@@ -16,7 +16,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 6000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
+# an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.*_tcp.delayedAckFrameCount = 1
 *.cli_app.notsentLowat = 2000
 *.cli_app.logIndications = true
 

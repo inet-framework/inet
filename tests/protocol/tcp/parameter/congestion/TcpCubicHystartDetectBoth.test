@@ -18,9 +18,10 @@ host2 and a round trip of 40 ms. host2 has a window of 1000000 bytes and acknowl
 second segment (the delayed ACK), so its ACKs come 2.4 ms apart, more than the ACK delta of 2
 ms: they form no ACK train, and only the queue at the bottleneck can end slow start. Connection B at 2 s: to a TCP
 sink on the router, where only the ACK-train detector can act. The path to the router has
-100 Mbps and no bottleneck; the router has no delayed ACK, and its window of 260000 bytes is
-a little larger than the path holds (about 240000 bytes), so the ACKs come back to back and
-the queue stays below the delay threshold of 4 ms. Observation: level 3, at 1.9 s, HyStart of connection A found the exit; at 3.9 s, HyStart of
+100 Mbps and no bottleneck; the router acknowledges each segment at once (a delayed ACK for
+each full-sized segment, delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows), and its window
+of 260000 bytes is a little larger than the path holds (about 240000 bytes), so the ACKs come
+back to back and the queue stays below the delay threshold of 4 ms. Observation: level 3, at 1.9 s, HyStart of connection A found the exit; at 3.9 s, HyStart of
 connection B found the exit. At each time, the newest connection is the one under test.
 
 %# parameter: TcpCubic.hystartDetect
@@ -68,7 +69,7 @@ network = inet.protocoltest.TapRouterNetwork
 *.router.app[0].typename = "TcpEchoApp"
 *.router.app[0].localPort = 2000
 *.router.app[0].echoFactor = 0
-*.router.tcp.delayedAcksEnabled = false
+*.router.tcp.delayedAckFrameCount = 1
 *.router.tcp.advertisedWindow = 260000
 *.host1.numApps = 2
 *.host1.app[1].typename = "TcpSessionApp"

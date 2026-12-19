@@ -11,7 +11,7 @@ ACK train, and detector 2, the delay increase, whose threshold is the minimum RT
 to hystartDelayMin and hystartDelayMax (TcpCubic::hystartDelayThresh()). At the exit, ssthresh
 becomes the window. TcpCubic::initializeAlgorithm() checks the values. This test separates "linux" from the other value.
 
-Host under test: host1, with TcpCubic and HyStart, which sends to host2; the network is host1 -- tap -- host2 at 100 Mbps. host2 has no delayed ACK and a window
+Host under test: host1, with TcpCubic and HyStart, which sends to host2; the network is host1 -- tap -- host2 at 100 Mbps. host2 acknowledges each segment at once (a delayed ACK for each full-sized segment, delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows) and offers a window
 of 65535 bytes, so host1 sends less than the path can carry: there is no queue and no ACK
 train. At two times, the test makes the four links longer, and the round trip grows by a
 known step. The round trip
@@ -69,7 +69,7 @@ EV << "TcpCubicHystartDelayMaxLinux compiled\n";
 *.host1.tcp.tcpAlgorithmClass = "TcpCubic"
 *.host1.tcp.conn-*.algorithm.hystartEnabled = true
 *.host2.tcp.advertisedWindow = 65535
-*.host2.tcp.delayedAcksEnabled = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.host1.app[0].sendBytes = 100000000B
 *.linkDelay = 100ms
 sim-time-limit = 5.1s
