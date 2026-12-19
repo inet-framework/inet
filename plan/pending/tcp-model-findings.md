@@ -1,6 +1,8 @@
 # TCP model findings that wait for a test
 
-Status: pending. Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](../done/tcp-test-repairs.md): step S9 of that
+Status: **done**: the user closed the plan on 2026-12-19 (R27). Items 1 to 7 are repaired and landed through #1742,
+item 8 is withdrawn, and the rest of the work is in the backlog of section 6, with no step and no commitment.
+Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](../done/tcp-test-repairs.md): step S9 of that
 plan repaired and landed each model finding that had a failing test (49 findings, through #1724 and #1728 to #1738).
 The findings below have no failing test yet, so they are new model work, not repairs of existing tests. This plan holds
 them, so that the plan of the test repairs can close with its step S10.
@@ -102,11 +104,15 @@ bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 56
     their parents, the attribution, packetdrill 303 PASS and the 3 failures of master, check-pull-request.sh --pr 1742.
     Done.
 - [ ] **M3 Item 9**, the first window of LinuxTcp: a failing test, the measure of its reach in the LinuxTcp tests and in
-  packetdrill, the repair, and `tcp_linux_defaults_1` without its own value.
+  packetdrill, the repair, and `tcp_linux_defaults_1` without its own value. **Not done: in the backlog (section 6),
+  by R27.**
 - [ ] **M4 Item 10**, the classes that ignore ECE: the user decides between a reaction to ECE (with CWR) and no ECN for
-  these classes; a failing test; the repair.
-- [ ] **M5 The candidates.** A list of each candidate with its source; the user chooses which get a test here, which go
+  these classes; a failing test; the repair. **Not done: in the backlog (section 6), by R27.**
+- [x] **M5 The candidates.** A list of each candidate with its source; the user chooses which get a test here, which go
   to another plan, and which are closed.
+  - A read-only agent collected 48 candidates of S2 to S10 of the plan of the TCP test repairs with their sources and
+    records; M1 added 3 (`m5-candidates-raw.md` of the evidence folder `/home/projectured/workspace/tcp-model-findings-evidence`).
+    The user closed 6 of them and put the other 45 in the backlog (R27). Done.
 - [ ] **M6 The own value of the delayed ACK** (decision R25 of the plan of the test repairs). 45 tests turn the delayed
   ACK off with `delayedAcksEnabled = false`, which breaks SHLD-18 (rfc9293.txt:2326). The rule of a test forbids that
   own value unless it is the subject of the test (decided point 8 of the review). The first review gave these tests OK
@@ -129,6 +135,8 @@ bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 56
     Rfc9293SwsOverridePeerData, Rfc9293SwsOverrideWindowUpdate, Rfc9937PrrBudgetWithSackOption,
     Rfc9937PrrNoSlowStartAfterLoss.
 
+  **Not done: in the backlog (section 6), by R27.**
+
 ## 5. Decisions
 
 The decisions D2 to D4 and R1 to R25 of the plan of the test repairs hold here; the decisions of this plan go on with
@@ -138,3 +146,113 @@ R26.
   to 7 as previewed in M1, each by the current RFC; item 8 is withdrawn. The other ways that the preview names (TLP in
   the DupThresh mode as a choice of INET; a re-arm of the PTO only at ACKs; the Linux re-arm of the RTO from the send
   time of the head with tlpRule "linux"; option (2) of the full ACK) are not taken.
+- **R27 The end of the plan** (2026-12-19, "Yes"): each review and each repair of this plan and of the plan of the TCP
+  test repairs found more differences from the RFCs and from Linux, and the plan took them in as new work, so it had no
+  end. The user closed it after the landing of items 1 to 7. Items 9 and 10, the sweep M6 and 45 candidates of M5 go
+  to the backlog of section 6, which has no step and no commitment; 6 candidates are closed: C6, the Vegas defaults
+  alpha 2 and beta 4 of Linux (D3, the more generally accepted source); C9, the +3 × SMSS at the first duplicate ACK of
+  TcpVegas (the RFC form is built, the paper is silent); C13, the length in the log line "Sending:" (cosmetic); C21,
+  the place of the forced PSH in a multi-MSS skb (no verified source); C36, the idle restart before the restore of the
+  PMTUD MSS (the RFCs leave the time free); C42, the cwnd condition of the sndbuf-limited time (decided by R23.1). From
+  now on a new finding goes only into the backlog, unless the user asks for work on it.
+
+## 6. Backlog
+
+Not planned: no step and no commitment (R27). The sources and the records of each candidate Cn are in
+`m5-candidates-raw.md` of the evidence folder `/home/projectured/workspace/tcp-model-findings-evidence`.
+
+**The open findings and the sweep:** item 9 (the first window of LinuxTcp, step M3), item 10 (the classes that ignore
+ECE, step M4), and the sweep of the 45 tests that turn the delayed ACK off (step M6, with its list).
+
+**The loss recovery of `Tcp`:**
+
+- (C11) Newly SACKed segments older than the RACK reference do not set RACK.rtt; RFC 8985 and Linux do.
+- (C14) A SACK block that ends inside a region sets no SACK bit ("FAILED to set sacked bit"), and found and
+  newlySackedLow stay unset, so the evidence of reordering and of F-RTO is lost.
+- (C15) The reordering window of RACK counts sacked_out as sackedBytes/segSize (Rfc6675Recovery.cc:816).
+- (C49) The go-back after an RTO starts an RTT measurement on a retransmitted segment, against Karn's rule
+  (rfc6298.txt:184-187).
+- (C50) With bytesInFlightRule "linux", the data that the go-back after an RTO skips does not count against rwnd
+  (rfc5681.txt:152-154).
+- (C51) `markLost()` keeps the retransmitted mark of a region that was not lost, where Linux clears SACKED_RETRANS.
+
+**ECN and DCTCP:**
+
+- (C19) The ACE value 0b101 of the plain ACK of an AccECN server in SYN-RECEIVED is not checked against RFC 9768.
+- (C32) No increment-triggered ACK of AccECN (rfc9768.txt:1566-1570).
+- (C33) Linux grows no cwnd in its CWR state up to an ACK above high_seq and reduces by PRR; the model cuts at once
+  and grows on later ACKs without ECE.
+- (C34) DcTcp drops a pending CWR at each window end (DcTcp.cc:152; rfc3168.txt:1002-1006).
+- (C35) DCTCP ignores the CE feedback of the ACK that ends its observation window (DcTcp.cc:151, 73;
+  rfc8257.txt:399-433); group 7 of S9 can have repaired it, so its test comes first.
+- (C39) After an ECN cut DcTcp sets ssthresh to max(3·min(cwnd, snd_wnd)/4, 2·MSS) (a FIXME in processEce); Linux sets
+  the cut value (tcp_dctcp.c:118-124).
+
+**The rules of the current RFC in the defaults:**
+
+- (C3) No immediate duplicate ACK for an out-of-order segment that carries only a FIN (rfc5681.txt:421-422).
+- (C7) The threshold of TcpVegas at a timeout is min(cwnd, send window)/2, where RFC 5681 gives FlightSize/2
+  (TcpVegas.cc:80; rfc5681.txt:377-379).
+- (C10) TcpVegas resets BaseRTT after a timeout with a one-segment window more often than the minimum RTT of the
+  paper.
+- (C17) A Fast Open server that sends data before its SYN-ACK is acknowledged counts the SYN as Limited Transmit data.
+- (C18) The immediate ACK of a crossing SYN-ACK goes only with SACK and D-SACK; RFC 9293 and Linux always send it.
+- (C20) A CLOSE in SYN-RECEIVED is not queued until ESTABLISHED (RFC 9293 section 3.10.4).
+- (C48) With an SMSS of 1448, `initialWindow = "rfc3390"` gives 4380 bytes, above 3 × SMSS of RFC 5681
+  (rfc5681.txt:246-247; Tcp.ned:534); measure the reach before the repair.
+
+**STATUS and the zero-copy completions:**
+
+- (C8) The receive space and advmss in STATUS ignore the 12 timestamp bytes (14600/1460 where Linux gives 14480/1448;
+  tcp_input.c:773-774, 6924, 7224).
+- (C37) STATUS gives ssthresh 4294967295 for TcpWestwood and TcpVegas (TcpConnectionEventProc.cc:610-613).
+- (C40) `retrans` keeps its sentinel 4294967295 without SACK.
+- (C41) The keepalive probes, which Linux counts, are not in `probes` (tcp_timer.c:843).
+- (C43) The sndbuf-limited time can start at a zero-window probe octet (Linux sends it in tcp_write_wakeup()).
+- (C44) The reply of a fresh socket keeps the sentinels of cwnd, ssthresh, srtt, rexmitCount, numRtos and retrans; a
+  closed connection replies as a fresh socket.
+- (C45) A held Fast Open completion is lost when the connection ends before the ACK (Linux completes it at the purge
+  of the queue).
+- (C46) A zero-copy SEND before ESTABLISHED without Fast Open completes at its end; a blocking Linux send waits for
+  ESTABLISHED.
+
+**LinuxTcp follows Linux:**
+
+- (C4) LinuxTcp fails an active open after about 11 s, Linux after about 131 s (tcp_syn_linear_timeouts).
+- (C16) The slow start of TcpCubic passes ssthresh by the segments of one ACK; Linux tcp_slow_start() stops at it.
+- (C22) With `tsRecentAfterAckCheck`, an old copy that ends before RCV.NXT does not set TS.Recent (Linux
+  tcp_sequence()).
+- (C47) The abort RST of `abortRstWithAck` carries window 0; Linux sends the window that it offers
+  (tcp_output.c:1646-1647).
+
+**The receive buffer and the delayed ACK of LinuxTcp:**
+
+- (C2) The truesize of a received segment is 2280 in INET and 2304 in Linux (Tcp.ned:505 names the difference).
+- (C23) SO_RCVBUF on an open connection does not set the clamp (Linux tcp_set_rcvbuf()).
+- (C24) Check 2 of tcp_grow_window() (a small segment does not grow the window) is not modeled.
+- (C25) tcp_init_buffer_space() clamps the window to the full space at establishment; the model does not.
+- (C26) Linux keeps an uncapped receive window after the SYN; the model bounds the clamp at 65535 << shift (R20.3).
+- (C27) adaptiveDelayedAcks: equal short segments as the MSS, the condition of more than one MSS at the read, and
+  max_ato 200 ms with ICSK_ACK_PUSHED are not modeled (R20.4).
+- (C28) The autoread application reads a segment before its ACK goes, a Linux recv() reader after it; the space of an
+  autoread segment is released after its ACK (R20.7).
+- (C29) The model lacks rcv_ssthresh = min(window_clamp, 2·advmss) of tcp_clamp_window() (tcp_input.c:795-796).
+- (C30) The arrival at which the model drops under an overflow of a locked buffer is not checked against
+  tcp_try_rmem_schedule().
+- (C31) The over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
+
+**The undo of a spurious reduction:**
+
+- (C12) No Eifel undo at a partial ACK (Linux tcp_try_undo_partial(), tcp_input.c:3269-3276), so the full Linux form
+  of item 24 of the list S9 of the TCP test repairs cannot come (R15.5).
+- (C38) The undo restores the ssthresh of the reduction, where RFC 4015 and Linux give other values.
+
+**Congestion avoidance by byte counting:**
+
+- (C5) the default congestion avoidance of `Tcp` uses equation (3) of RFC 5681, which the RFC allows ("MAY"), where
+  RFC 5681 section 3.1 recommends counting the acknowledged bytes.
+
+**The applications:**
+
+- (C1) `TcpBasicClientApp` does not wait at its stop (TcpBasicClientApp.cc:59-66), so its CLOSE reaches a TCP that has
+  stopped.
