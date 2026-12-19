@@ -61,10 +61,9 @@ None of these has a failing test yet; each is in the backlog.
 - **ECN.** `DcTcp` drops a pending CWR at each window end (RFC 3168); it may ignore the CE feedback of the ACK that ends
   its observation window (RFC 8257; not checked since the DCTCP repairs of S9). AccECN sends no increment-triggered ACK
   (RFC 9768); the ACE value of the plain ACK in SYN-RECEIVED is not checked.
-- **Loss recovery.** The go-back after a retransmission timeout takes an RTT sample from a retransmitted segment, against
-  Karn's algorithm (RFC 6298). Newly SACKed segments older than the RACK reference do not set RACK.rtt (RFC 8985). A SACK
-  block that ends inside a segment sets no SACK bit. The reordering window of RACK counts SACKed bytes divided by the
-  segment size, not segments.
+- **Loss recovery.** Newly SACKed segments older than the RACK reference do not set RACK.rtt (RFC 8985). A SACK block that
+  ends inside a segment sets no SACK bit. The reordering window of RACK counts SACKed bytes divided by the segment size,
+  not segments.
 - **Window.** With an SMSS from 1095 to 1460 bytes, the default `initialWindow = "rfc3390"` (4380 bytes) is above the
   bound 3 × SMSS of RFC 5681 section 3.1 (4344 bytes for an SMSS of 1448). The default congestion avoidance uses equation
   (3) of RFC 5681, which the RFC allows; it recommends the count of the acknowledged bytes.
