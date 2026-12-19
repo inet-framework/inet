@@ -1,0 +1,126 @@
+%description:
+
+RFC 6298 -- no round-trip sample is taken from a segment that the go-back after a retransmission
+timeout sends again.
+
+Checks RFC6298-KARN-1 (must not), for the go-back after a timeout, without SACK.
+
+RFC 6298 section 3, Karn's rule: "RTT samples MUST NOT be made using segments that were
+retransmitted (and thus for which it is ambiguous whether the reply was for the first instance of
+the packet or a later instance)" (rfc6298.txt:184-187). The timestamp option removes the ambiguity
+(rfc6298.txt:187-191; RFC 7323 Appendix H, rfc7323.txt:2556-2563), so the scenario turns it off, and
+the RTT is measured by timing one segment at a time. The timeout ends that measurement
+(Rfc6298KarnsRule) and sends the first unacknowledged segment again (rfc6298.txt:258-259); Tcp also
+moves SND.NXT back to SND.UNA, so at the ACK of that segment it goes on from SND.NXT and sends the
+next segment again, the go-back. Before, that send started a new measurement, and its ACK gave a
+sample. Linux takes no sample from the send times when an ACK acknowledges retransmitted data
+(FLAG_RETRANS_DATA_ACKED, tcp_input.c:3641-3645, 3713-3714). Rfc6298KarnsRuleGoBack has the go-back
+with SACK.
+
+Host A (Tcp with its defaults, but no SACK; mss 1000, no timestamps) writes 1000 bytes at 0.2 s,
+2000 bytes at 1.0 s and 1000 bytes at 4.0 s, over a link with a round trip of about 20 ms; host B
+acknowledges each full-sized segment at once (delayedAckFrameCount = 1, which SHLD-19 allows). The
+first write gives a permitted sample. The tap drops both segments of the second write; without SACK
+there is no tail loss probe (RACK-TLP requires SACK, rfc8985.txt:482-485, 499), so no ACK comes, and
+the retransmission timer expires at 2.0 s. The timeout sends the first segment of the second write
+again, its ACK comes, and the go-back sends the second segment again.
+
+Observation: from the retransmission of the timeout for 1 s, host A takes no round-trip sample, and
+the ACK of the go-back arrives in that window: the go-back and its ACK each have 0.5 s, so the ACK
+comes before the guard ends. The write at 4.0 s is new data, and its ACK gives a sample: the rule
+forbids the samples of retransmitted segments, not every sample after a timeout.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    // The data octets of the writes, from ISN+1 (rfc9293.txt:331-333): the first write is 1:1001,
+    // the second 1001:2001 and 2001:3001, the third 3001:4001, relative to the ISN.
+    return ProtocolTest("Rfc6298KarnsRuleGoBackNoSack")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the first segment of the second write, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 2000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of the second write, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("srtt").first()
+                  .describe("the round-trip sample of the first write")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("numRtos").first()
+                  .describe("the retransmission timeout")
+                  .within(2.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the retransmission of the timeout, the first segment of the second write again")
+                  .within(0.001))
+        // 1 s, the sum of the windows of the two steps below, so the ACK of the go-back comes inside it
+        .meanwhile(never(on("host1.tcp").signal("srtt")
+                             .describe("a round-trip sample taken from a retransmitted segment")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 2000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the go-back: the second segment of the second write, the second time")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 3000")
+                  .first()
+                  .describe("the ACK of the go-back, inside the window of the guard")
+                  .within(0.5))
+        // the new data of the third write is timed, and its ACK gives a sample
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 3000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the segment of the third write")
+                  .within(3.0))
+        .once(on("host1.tcp").signal("srtt").first()
+                  .describe("the round-trip sample of the third write")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc6298KarnsRuleGoBackNoSack compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+# The timestamp option removes the ambiguity that Karn's rule is about (RFC 7323 section 4)
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+# the subject: no SACK
+**.tcp.sackSupport = false
+# an ACK for each full-sized segment, as SHLD-19 allows (rfc9293.txt:2328-2331)
+**.host2.tcp.delayedAckFrameCount = 1
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1000;1.0 2000;4.0 1000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6298KarnsRuleGoBackNoSack: PASS

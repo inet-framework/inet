@@ -175,7 +175,7 @@ import inet.transportlayer.contract.ITcp;
 //  - RFC 6298 - Computing TCP's Retransmission Timer
 //    Jacobson's and Karn's algorithms, the first measurement of section 2.2,
 //    exponential backoff, an initial RTO of 1 s (`initialRto`), a minimum of 1 s
-//    (`minRexmitTimeout`), and 3 s again after a SYN timeout (section 5.7). Known defect: the go-back after a retransmission timeout takes an RTT sample from a retransmitted segment, against Karn's algorithm.
+//    (`minRexmitTimeout`), and 3 s again after a SYN timeout (section 5.7). Without the timestamp option no retransmitted segment gives an RTT sample, also in the go-back after a retransmission timeout; with it the TSecr of an ACK gives one (RFC 7323 section 4).
 //    Linux, by parameter: the RTO of Linux, in which the minimum bounds the
 //    variance term (`rtoVarianceFloor`, with `minRexmitTimeout` = 200 ms), and an
 //    estimator that starts from the round trip of the handshake

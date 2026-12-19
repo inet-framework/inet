@@ -2142,6 +2142,7 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
     uint32_t effectiveMss = state->snd_mss - options_len;
 
     uint32_t old_snd_nxt = state->snd_nxt;
+    uint32_t sndMaxBeforeSend = state->snd_max; // the data below it went before (Karn's algorithm, see the end)
 
     // start sending 'bytesToSend' bytes
     EV_INFO << "May send " << bytesToSend << " bytes (effectiveWindow " << effectiveWin << ", in buffer " << buffered << " bytes)\n";
@@ -2305,8 +2306,16 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
         EV_DETAIL << "Retransmission sent during recovery, restarting REXMIT timer.\n";
         tcpAlgorithm->restartRexmitTimer();
     }
-    else // don't measure RTT for retransmitted packets
+    else { // don't measure RTT for retransmitted packets
         tcpAlgorithm->dataSent(old_snd_nxt);
+        // Karn's algorithm, RFC 6298 section 3: "RTT samples MUST NOT be made using segments that
+        // were retransmitted" (rfc6298.txt:184-187). The go-back after a timeout sends again the
+        // data from snd_nxt, so the measurement that dataSent() started at old_snd_nxt times a
+        // retransmission. With the timestamps dataSent() starts none, and the TSecr of an ACK
+        // gives an unambiguous sample (RFC 7323 section 4).
+        if (seqLess(old_snd_nxt, sndMaxBeforeSend))
+            tcpAlgorithm->cancelRttMeasurement(old_snd_nxt, sndMaxBeforeSend);
+    }
 
     return true;
 }
