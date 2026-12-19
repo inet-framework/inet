@@ -323,14 +323,15 @@ void TcpAlgorithmBase::processTimer(cMessage *timer, TcpEventCode& event)
 
 void TcpAlgorithmBase::schedulePto()
 {
-    // RFC 8985 section 7.2: not in a fast recovery or in an RTO recovery, not with a
-    // SACKed segment, and not with a probe outstanding (Linux sends no second probe).
+    // RFC 8985 section 7.2: not in a fast recovery or in an RTO recovery, and not with a
+    // SACKed segment (rfc8985.txt:935-942). A probe in flight is no exception: the timer
+    // restarts, and its expiry sends no second probe (processPtoTimer()), as in Linux
+    // (tcp_schedule_loss_probe() has no check of tlp_high_seq).
     // "TLP requires RACK" (RFC 8985 section 4, rfc8985.txt:499): no probe with the
     // DupThresh loss detection of RFC 6675 (lossDetectionMode "dupthresh").
     if (!state->tlpEnabled || !state->sack_enabled || state->lossDetectionMode != 1 || state->lossRecovery
             || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint))
-            || hasSackedSegment() || state->tlpHighSeq != 0
-            || state->snd_una == state->snd_max)
+            || hasSackedSegment() || state->snd_una == state->snd_max)
         return;
 
     // TLP_calc_PTO() (rfc8985.txt:971-980): 2*SRTT, plus the delayed ACK of the peer when
@@ -375,16 +376,25 @@ void TcpAlgorithmBase::processPtoTimer(TcpEventCode& event)
     // of the flight in the probe timeout. Send one probe, so that its ACK, or the
     // SACK hole that it shows, starts a fast recovery instead of an RTO. Not during
     // a fast recovery: RACK can start one without a new ACK, so the timer can stay.
-    if (!state->tlpEnabled || state->tlpHighSeq != 0 || state->lossRecovery
-            || state->snd_una == state->snd_max)
+    if (!state->tlpEnabled || state->lossRecovery || state->snd_una == state->snd_max)
         return;
+    // Condition 1 of section 7.3: "there is no other previous loss probe still in flight"
+    // (rfc8985.txt:987-993), else the sender "MUST skip sending a loss probe and MUST
+    // proceed to re-arm the RTO timer" (rfc8985.txt:1001-1003); an ACK of new data below
+    // the end of the probe restarts the timer (schedulePto()). Linux sends no probe either
+    // (tcp_output.c:3176-3178); tlpRule "linux" keeps the time of the RTO.
+    if (state->tlpHighSeq != 0) {
+        EV_INFO << "TLP: a probe is in flight, no probe\n";
+        if (state->linuxTlpRule)
+            return;
+    }
     // Condition 2 of section 7.3: the sender "has obtained an RTT measurement since the
     // last loss probe transmission or the start of the connection", else it "MUST skip
     // sending a loss probe" (rfc8985.txt:995-1003), so that the probes do not keep the
     // RTT samples away. Linux has no such check (tcp_send_loss_probe(),
     // tcp_output.c:3169-3228), nor has tlpRule "linux"; Linux takes its first sample
     // from the handshake.
-    if (!state->tlpRttMeasured && !state->linuxTlpRule)
+    else if (!state->tlpRttMeasured && !state->linuxTlpRule)
         EV_INFO << "TLP: no RTT sample since the last probe or the start of the connection, no probe\n";
     else if (conn->sendTlpProbe()) {
         state->tlpHighSeq = state->snd_max;

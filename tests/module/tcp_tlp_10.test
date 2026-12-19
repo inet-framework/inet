@@ -1,0 +1,108 @@
+%description:
+Tests the probe timeout of a tail loss probe (RFC 8985 section 7) at an ACK of
+new data that comes while a probe is in flight. The sender "SHOULD start or
+restart a loss probe PTO timer ... upon receiving an ACK that cumulatively
+acknowledges new data unless it is already in fast recovery, RTO recovery, or
+segments have been SACKed" (rfc8985.txt:935-942): a probe in flight is not
+one of these exceptions. At the expiry of that timeout, the probe in flight
+fails condition 1 of section 7.3 (rfc8985.txt:987-993), so the sender "MUST
+skip sending a loss probe and MUST proceed to re-arm the RTO timer"
+(rfc8985.txt:1001-1003), to now + RTO (rfc8985.txt:1064-1065). The client
+sends 1000 bytes at t=0.5, which give an RTT sample of 4 ms, and 2000 bytes at
+t=1 in four segments. The tester deletes the last two, delays the ACK of the
+first two by 20 ms, and deletes the probe, which retransmits the last segment
+at t=1.008. The delayed ACK reaches the client at t=1.024 and restarts the
+probe timeout, 2*SRTT = 13 ms; at its expiry, at t=1.037, no second probe
+goes, and the retransmission timer is re-armed to expire 1 s later. The
+client resends 2001:2501 at t=2.037, and the tester sees it at t=2.038. Linux
+also restarts the probe timeout at that ACK (tcp_schedule_loss_probe() has no
+check of tlp_high_seq, tcp_output.c:3098-3145) and sends no second probe at
+its expiry (tcp_output.c:3176-3178), but it re-arms the retransmission timer
+from the send time of the first unacknowledged segment (tcp_rearm_rto(),
+tcp_input.c:3538-3548); tlpRule "linux" keeps the time of the timer. Tcp
+follows the RFC.
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+*.tcptester.script="b3 delay 0.02; a7 delete; a8 delete; a9 delete"  # the last two segments of t=1, the ACK of the first two, the probe
+
+*.cli_app.active=true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+*.cli_app.sendScript="0.5 1000; 1 2000"
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+*.*_tcp.initialWindow = "rfc3390"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The handshake gives no RTT sample (seedRttFromHandshake = false, the default, Tcp.ned:566). The two segments of
+%# t=0.5 give the first RTT sample, 4 ms: SRTT 4 ms and RTTVAR 2 ms (rfc6298.txt:133-136). The four segments of t=1
+%# leave at t=1.000 and arm the probe timeout, 2*SRTT = 8 ms with more than one segment in flight
+%# (rfc8985.txt:935-938, 968-975). At t=1.008 no new data waits, so the probe retransmits the highest-sequence segment,
+%# 2501:3001 (rfc8985.txt:1011-1013): A009, which the tester deletes. The ACK of 2001 (B003), which the receiver sends
+%# at the second full-sized segment (rfc5681.txt:591-596), reaches the client 20 ms late, at t=1.024. It acknowledges
+%# new data below the end of the probe, so the probe stays in flight (rfc8985.txt:1125-1136), and it gives an RTT
+%# sample of 24 ms: SRTT = 7/8 * 4 + 1/8 * 24 = 6.5 ms (rfc6298.txt:141-144); the RTO stays 1 s, its lower bound
+%# (rfc6298.txt:157-158). The ACK restarts the probe timeout, 2*SRTT = 13 ms with 2001:3001 in flight, so it expires at
+%# t=1.037 (rfc8985.txt:935-942, 968-975). The probe in flight skips the probe and re-arms the retransmission timer to
+%# t=1.037 + 1 s (rfc8985.txt:1001-1003, 1064-1065), which resends the earliest unacknowledged segment, 2001:2501
+%# (rfc6298.txt:258-259); the tester sees it 1 ms later. Without the restart of the probe timeout, the retransmission
+%# timer of the ACK (rfc6298.txt:252-254) would resend it at t=2.024; a second probe at t=1.037 would break condition 1.
+%# The client sends nothing between B003 and A010.
+%contains: postrun-command(1).out
+[1.001 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # deleting
+[1.001 A008] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000 # deleting
+[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000 # removing original
+[1.009 A009] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000 # deleting
+[1.023 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000 # introducing copy
+[2.038 A010] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

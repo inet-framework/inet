@@ -1,0 +1,3 @@
+TCP restarts the probe timeout of a tail loss probe while a probe is in flight
+
+After a tail loss probe, an acknowledgment of new data that did not reach the end of the probe armed no probe timeout, so the retransmission timer ran from that acknowledgment. RFC 8985 restarts the probe timeout at each acknowledgment of new data, and at its expiry a probe still in flight means no second probe and a restart of the retransmission timer from that time. Now Tcp does so; with tlpRule = "linux" the retransmission timer keeps its time, as in Linux. Simulations in which a probe and a late acknowledgment of earlier data cross change.
