@@ -73,10 +73,11 @@ cmdenv-log-prefix="[%c]: "
 
 # tcp settings
 *.*_tcp.advertisedWindow = 5000                       # in bytes, corresponds with the maximal receiver buffer capacity (Note: normally, NIC queues should be at least this size)
-*.*_tcp.delayedAcksEnabled = false                    # delayed ACK algorithm (RFC 1122) enabled/disabled
+# an ACK for each full-sized segment; the delayed ACK stays on (RFC 9293 SHLD-18, rfc9293.txt:2326), and SHLD-19 asks
+# for an ACK for at least each second full-sized segment (rfc9293.txt:2328-2331)
+*.*_tcp.delayedAckFrameCount = 1
 *.*_tcp.nagleEnabled = true                           # Nagle's algorithm (RFC 896) enabled/disabled
-*.*_tcp.limitedTransmitEnabled = false                # Limited Transmit algorithm (RFC 3042) enabled/disabled (can be used for TcpReno/TcpTahoe/TcpNewReno/TcpNoCongestionControl)
-*.*_tcp.sackSupport = true                            # Selective Acknowledgment (RFC 2018, 2883, 3517) support (header option) (SACK will be enabled for a connection if both endpoints support it)
+*.*_tcp.sackSupport = true                           # Selective Acknowledgment (RFC 2018, 2883, 3517) support (header option) (SACK will be enabled for a connection if both endpoints support it)
 *.*_tcp.windowScalingSupport = false                  # Window Scale (RFC 1323) support (header option) (WS will be enabled for a connection if both endpoints support it)
 *.*_tcp.timestampSupport = false                      # Timestamps (RFC 1323) support (header option) (TS will be enabled for a connection if both endpoints support it)
 *.*_tcp.mss = 500                                     # Maximum Segment Size (RFC 793) (header option)
@@ -111,8 +112,9 @@ while($sor = <FILE>)
 %# segment (rfc8985.txt:695-708), so 7001:7501 is lost too; DeliveredData 500, inflight 0, no SafeACK (a new loss,
 %# rfc9937.txt:490-492), SndCnt 500: A018. B014: DeliveredData 500, prr_delivered 1500, prr_out 1000, inflight 0, a
 %# SafeACK, SndCnt 1000: A019 and A020. In this recovery, cwnd limits inflight, not SND.UNA + cwnd
-%# (rfc9937.txt:239-241), so A020 may end at 7501. B (no delayed ACK) acknowledges each segment at once
-%# (rfc5681.txt:431-433): B015 and B016.
+%# (rfc9937.txt:239-241), so A020 may end at 7501. B acknowledges each segment at once: A019 fills the hole below the
+%# SACKed 6501:7001 (rfc5681.txt:431-433), B015, and A020 is a full-sized segment (delayedAckFrameCount = 1), B016.
+%# Limited Transmit (on by default, rfc5681.txt:473-474) finds no new data at B010 and B011: A016 sent the last byte.
 %contains: postrun-command(1).out
 [0.017 A009] A.1000 > B.2000: A 3501:4001(500) ack 501 win 5000 
 [0.017 A010] A.1000 > B.2000: A 4001:4501(500) ack 501 win 5000 # deleting

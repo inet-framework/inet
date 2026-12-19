@@ -2,7 +2,11 @@
 DcTcp with SACK, in the RFC 2018 case 3 scenario of tcp_sack_3: DCTCP recovers
 with the SACK-based loss recovery of Tcp, as TcpReno does: RACK (RFC 8985)
 finds the losses, and PRR (RFC 9937) sends in the recovery, which repairs the
-four losses without a retransmission timeout.
+four losses without a retransmission timeout. A STATUS request after the
+recovery reads ssthresh: DCTCP changes it at a loss "in the same way that a
+conventional TCP would" (RFC 8257 section 3.5, rfc8257.txt:443-456), to no
+more than FlightSize / 2 (rfc5681.txt:376-379, 483-484), so a DCTCP that
+keeps ssthresh, or that cuts by its ECN rule from cwnd, fails.
 
 TCP SACK test
  Examples from [RFC2018]:
@@ -56,6 +60,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=0s
 *.cli_app.sendBytes = 7500B
 *.cli_app.sendScript=""
+*.cli_app.statusRequestScript="0.035"
 *.cli_app.tClose=-1s
 
 # server test apps
@@ -72,9 +77,10 @@ cmdenv-log-prefix="[%c]: "
 
 # tcp settings
 *.*_tcp.advertisedWindow = 5000                       # in bytes, corresponds with the maximal receiver buffer capacity (Note: normally, NIC queues should be at least this size)
-*.*_tcp.delayedAcksEnabled = false                    # delayed ACK algorithm (RFC 1122) enabled/disabled
+# an ACK for each full-sized segment; the delayed ACK stays on (RFC 9293 SHLD-18, rfc9293.txt:2326), and SHLD-19 asks
+# for an ACK for at least each second full-sized segment (rfc9293.txt:2328-2331)
+*.*_tcp.delayedAckFrameCount = 1
 *.*_tcp.nagleEnabled = true                           # Nagle's algorithm (RFC 896) enabled/disabled
-*.*_tcp.limitedTransmitEnabled = false                # Limited Transmit algorithm (RFC 3042) enabled/disabled (can be used for TcpReno/TcpTahoe/TcpNewReno/TcpNoCongestionControl)
 *.*_tcp.sackSupport = true                            # Selective Acknowledgment (RFC 2018, 2883, 3517) support (header option) (SACK will be enabled for a connection if both endpoints support it)
 *.*_tcp.windowScalingSupport = false                  # Window Scale (RFC 1323) support (header option) (WS will be enabled for a connection if both endpoints support it)
 *.*_tcp.timestampSupport = false                      # Timestamps (RFC 1323) support (header option) (TS will be enabled for a connection if both endpoints support it)
@@ -110,6 +116,9 @@ while($sor = <FILE>)
 %# - B014 acknowledges 6001 and shows no new loss, so PRR adds one SMSS (rfc9937.txt:523-524) and sends the two lost
 %#   segments, A019 and A020; the SACKed 6501:7001 is skipped (rfc2018.txt:317-321). P marks the last buffered
 %#   segment (RFC 9293 MUST-61, rfc9293.txt:2488-2490).
+%# - B acknowledges each segment at once: A019 fills the hole below the SACKed 6501:7001 (rfc5681.txt:431-433), B015,
+%#   and A020 is a full-sized segment (delayedAckFrameCount = 1), B016. Limited Transmit (on by default,
+%#   rfc5681.txt:473-474) finds no new data at B010 and B011: A016 sent the last byte.
 %contains: postrun-command(1).out
 [0.017 A009] A.1000 > B.2000: A 3501:4001(500) ack 501 win 5000 
 [0.017 A010] A.1000 > B.2000: A 4001:4501(500) ack 501 win 5000 # deleting
@@ -132,9 +141,17 @@ while($sor = <FILE>)
 [0.031 B015] A.1000 < B.2000: A 501:501(0) ack 7001 win 5000 
 [0.031 B016] A.1000 < B.2000: A 501:501(0) ack 7501 win 5000 
 %#--------------------------------------------------------------------------------------------------------------
-%# B016 acknowledges all data at t=0.031; it reaches A 1 ms later, no timer runs, and the run ends.
+%# The cut of the loss: ssthresh = max(FlightSize / 2, 2 * SMSS) at most (rfc5681.txt:376-379, 483-484), with the
+%# FlightSize of 3500 bytes at B012, 1750 bytes; RFC 6675, whose recovery runs with SACK, sets it to FlightSize / 2
+%# (rfc6675.txt:422), and RFC 8257 asks for the same change of ssthresh (rfc8257.txt:443-456). So the test accepts 1000 to
+%# 1750 bytes. A DCTCP that keeps ssthresh at a loss shows 4294967295, and one that cuts as at an ECN-Echo,
+%# cwnd * (1 - alpha / 2) with alpha 1 at the start (rfc8257.txt:345-347, 424-427), shows half of a cwnd of at least
+%# 4000 bytes, as the eight segments A009 to A016 went at once. B016 acknowledges all data at t=0.031 and reaches A
+%# 1 ms later; no timer runs, and the STATUS request at t=0.035 is the last event of the run.
+%contains-regex: stdout
+STATUS: cwnd=\d+ ssthresh=(1[0-6]\d\d|17[0-4]\d|1750)$
 %contains: stdout
-[0.032] tcpdump finished, A:20 B:16 segments
+[0.035] tcpdump finished, A:20 B:16 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
