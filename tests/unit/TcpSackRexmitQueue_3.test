@@ -4,6 +4,10 @@ SACKed whole, as RFC 8985 RACK.segs_sacked counts the segments selectively ackno
 (rfc8985.txt:554-556) and Linux tags a segment only when a SACK block covers it whole
 (tcp_match_skb_to_sack()). The segments are the original transmissions, so a segment that
 two SACK blocks cover in two parts counts once, and a SACKed byte alone counts none.
+A fifth segment, sent later, has its first half SACKed: 3000 bytes are SACKed then, and two
+whole segments. A count of the SACKed bytes divided by the segment size, or of the segments
+whose first byte is SACKed, gives 3 there and 2 after the ACK of 3000, where the test pins 2
+and 1.
 
 %includes:
 #include "inet/transportlayer/tcp/TcpSackRexmitQueue.h"
@@ -37,16 +41,23 @@ q.setSackedBit(4000, 4999);      // the rest of the fourth segment
 report("fourth segment in two parts", q);
 q.setSackedBit(3500, 4000);      // the second half of the third segment
 report("half of the third segment", q);
+q.enqueueSentData(5000, 6000);   // a fifth segment
+q.setSackedBit(5000, 5500);      // the first half of the fifth segment
+report("half of the fifth segment", q);
 q.discardUpTo(3000);             // a cumulative ACK of the first two segments
 report("after the ACK of 3000", q);
 
 EV << ".\n";
 
 %subst: /rexmitQ: [^\n]*\n//
+%# setSackedBit() logs "FAILED to set sacked bit" for a SACK block that ends inside a region, here the first half of
+%# the fifth segment, although it sets the bit (a known candidate of the TCP test repairs); the test removes the line.
+%subst: /FAILED to set sacked bit for region: [^\n]*\n//
 %contains: stdout
 none: sacked bytes=0 sacked segments=0
 one byte: sacked bytes=1 sacked segments=0
 second segment: sacked bytes=1001 sacked segments=1
 fourth segment in two parts: sacked bytes=2000 sacked segments=2
 half of the third segment: sacked bytes=2500 sacked segments=2
-after the ACK of 3000: sacked bytes=1500 sacked segments=1
+half of the fifth segment: sacked bytes=3000 sacked segments=2
+after the ACK of 3000: sacked bytes=2000 sacked segments=1
