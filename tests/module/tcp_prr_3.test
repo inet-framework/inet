@@ -1,0 +1,105 @@
+%description:
+Tests the inflight of Proportional Rate Reduction (RFC 9937, prrEnabled, a
+default) in a fast recovery that a tail loss probe starts. With RACK-TLP loss
+detection, the sender "MUST calculate inflight by starting with SND.NXT -
+SND.UNA, subtracting out bytes SACKed in the scoreboard, subtracting out bytes
+marked lost in the scoreboard, and adding bytes in the scoreboard that have
+been retransmitted since they were last marked lost" (rfc9937.txt:478-483);
+the pipe of RFC 6675, which also counts each octet below the highest
+retransmitted octet, is allowed only with the loss detection of RFC 6675
+(rfc9937.txt:476-478). The client sends 7500 bytes in segments of 500, and
+the tester deletes the last four (5501:7501). The probe retransmits the last
+segment, 7001:7501, and its SACK makes RACK mark 5501:7001 lost and starts the
+recovery: 2000 bytes outstanding, 500 SACKed, 1500 lost, and none of the lost
+retransmitted, so inflight is 0. ssthresh is 1000, and that ACK delivers 500
+bytes and does not move SND.UNA, so PRR sends 500 bytes: one segment,
+5501:6001. Its ACK moves SND.UNA without a new loss, so PRR sends two
+segments, 6001:7001. Linux counts the same inflight (tcp_packets_in_flight():
+packets out, less the SACKed and the lost ones, plus the retransmitted ones,
+include/net/tcp.h:1483-1505) and sends one segment, then two, from
+tcp_cwnd_reduction() (tcp_input.c:2985-3010).
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+*.tcptester.script="A13 delete; A14 delete; A15 delete; A16 delete"  # the last four data segments, 5501:7501
+
+*.cli_app.active = true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=0s
+*.cli_app.sendBytes = 7500B
+*.cli_app.sendScript=""
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.delayedAckFrameCount = 1  # the delayed ACK (RFC 1122) with an ACK for each full-sized segment, which RFC 9293 SHLD-19 allows (rfc9293.txt:2328-2332)
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# B012 acknowledges the four segments that the receiver got. No ACK comes for the last four, and no unsent data is
+%# left, so the tail loss probe retransmits the highest segment sent, 7001:7501, 2*SRTT = 8 ms after B012 reaches the
+%# client at t=0.020 (rfc8985.txt:968-975, 1011-1013): A017. Its SACK (B013) makes RACK mark the segments sent before
+%# it lost (rfc8985.txt:822-875, 1073-1084), 5501:7001, and the recovery starts: ssthresh = max(FlightSize / 2,
+%# 2*SMSS) = 1000 (rfc5681.txt:379). B013 delivers the 500 SACKed bytes (rfc9937.txt:458-461), and inflight = 2000 -
+%# 500 - 1500 + 0 = 0 (rfc9937.txt:478-483), not above ssthresh, so SndCnt = MAX(prr_delivered - prr_out,
+%# DeliveredData) = 500, without the SMSS of a SafeACK, as SND.UNA does not move (rfc9937.txt:509-534): cwnd = 500,
+%# and one segment goes, 5501:6001 (A018). It fills the gap from SND.UNA, so its ACK goes at once (rfc5681.txt:641-643):
+%# B014 delivers 500 bytes, prr_delivered = 1000 and prr_out = 500; inflight = 1500 - 500 - 1000 + 0 = 0, and the ACK
+%# moves SND.UNA with no further loss, a SafeACK: SndCnt = MAX(500, 500) + 500 = 1000, at most ssthresh - inflight =
+%# 1000, so cwnd = 1000, and the client sends 6001:6501 and 6501:7001 (A019, A020). With the pipe of RFC 6675, the
+%# probe makes the highest retransmitted octet 7501, so the pipe counts the 1500 lost bytes below it as in flight, and
+%# B013 sends two segments.
+%contains: postrun-command(1).out
+[0.019 B012] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000
+[0.029 A017] A.1000 > B.2000: A P 7001:7501(500) ack 501 win 5000
+[0.031 B013] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000   Option(s): NOP NOP SACK[7001,7501)
+[0.033 A018] A.1000 > B.2000: A 5501:6001(500) ack 501 win 5000
+[0.035 B014] A.1000 < B.2000: A 501:501(0) ack 6001 win 4500   Option(s): NOP NOP SACK[7001,7501)
+[0.037 A019] A.1000 > B.2000: A 6001:6501(500) ack 501 win 5000
+[0.037 A020] A.1000 > B.2000: A 6501:7001(500) ack 501 win 5000
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

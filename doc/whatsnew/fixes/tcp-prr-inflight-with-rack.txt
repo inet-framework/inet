@@ -1,0 +1,3 @@
+TCP counts the data in flight of PRR with RACK as RFC 9937
+
+In a fast recovery with RACK, the count of the data in flight took the pipe of RFC 6675, which counts each octet below the highest retransmitted octet as retransmitted, so after a tail loss probe, which retransmits the last segment, the lost data below it counted as in flight, and Proportional Rate Reduction sent more than RFC 9937 allows. Now, with RACK, only the retransmissions that are not marked lost again count, as RFC 9937 and Linux count them; the DupThresh mode keeps the pipe of RFC 6675. Simulations with SACK, RACK and losses change.

@@ -1550,7 +1550,12 @@ uint32_t Rfc6675Recovery::computePipe()
             //  Note that octets retransmitted without being considered lost are
             //  counted twice by the above mechanism.
             //"
-            if (seqLess(s1, highRxt))
+            // With RACK, RFC 9937 section 6.2: inflight adds the "bytes in the scoreboard that
+            // have been retransmitted since they were last marked lost" (rfc9937.txt:478-483),
+            // as Linux adds retrans_out (tcp_packets_in_flight()); the pipe of RFC 6675 is for
+            // its own loss detection only (rfc9937.txt:476-478). A tail loss probe makes HighRxt
+            // the end of the flight, and lost octets below it that went only once would count.
+            if (state->lossDetectionMode == 1 ? region->rexmitted : seqLess(s1, highRxt))
                 pipe += length;
         }
     }
