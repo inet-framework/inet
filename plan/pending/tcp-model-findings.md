@@ -1,6 +1,6 @@
 # TCP model findings that wait for a test
 
-Status: pending. Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](tcp-test-repairs.md): step S9 of that
+Status: pending. Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](../done/tcp-test-repairs.md): step S9 of that
 plan repaired and landed each model finding that had a failing test (49 findings, through #1724 and #1728 to #1738).
 The findings below have no failing test yet, so they are new model work, not repairs of existing tests. This plan holds
 them, so that the plan of the test repairs can close with its step S10.
