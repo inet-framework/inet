@@ -3,8 +3,8 @@
 > **Kind:** report · **Status:** snapshot 2026-12-19 · **Seal:** none · **Owns:** — · **Stands on:** [Tcp.ned](../../../../../src/inet/transportlayer/tcp/Tcp.ned), [LinuxTcp.ned](../../../../../src/inet/transportlayer/tcp/LinuxTcp.ned), [tcp-test-repairs.md](../../../../../plan/done/tcp-test-repairs.md), [tcp-model-findings.md](../../../../../plan/done/tcp-model-findings.md)
 
 What a user of the TCP model needs to know before relying on it: which module follows which source, how far the model is
-verified, and the defects and differences that are known and not repaired. The snapshot is master `5f50a24e3c`
-(2026-12-19). The two plans that it stands on hold the evidence of each point; the backlog of open work is section 6 of
+verified, and the defects and differences that are known and not repaired. The snapshot is master after the landing of
+the plan `tcp-ecn-classes-and-karn-rule.md` (2026-12-19). The two plans that it stands on hold the evidence of each point; the backlog of open work is section 6 of
 [tcp-model-findings.md](../../../../../plan/done/tcp-model-findings.md), where each candidate `Cn` has its sources.
 
 ## 1. The modules
@@ -26,9 +26,10 @@ verified, and the defects and differences that are known and not repaired. The s
 - A black-box review checked the 860 TCP tests (module, protocol and unit tests; not the packetdrill wrappers) against
   their sources. 465 had a finding; each of them is repaired and has an OK verdict for its present text
   ([tcp-test-repairs.md](../../../../../plan/done/tcp-test-repairs.md), #1636 to #1741).
-- 56 model defects are repaired with a failing test each: 49 in step S9 of that plan (#1724, #1728 to #1738) and 7 in
-  [tcp-model-findings.md](../../../../../plan/done/tcp-model-findings.md) (#1742).
-- The suites on master (the OMNeT++ of the CI, debug mode): 893 module tests pass; the TCP protocol tests give 487 PASS
+- 58 model defects are repaired with a failing test each: 49 in step S9 of that plan (#1724, #1728 to #1738), 7 in
+  [tcp-model-findings.md](../../../../../plan/done/tcp-model-findings.md) (#1742) and 2 in its last group, the plan
+  `tcp-ecn-classes-and-karn-rule.md`.
+- The suites on master (the OMNeT++ of the CI, debug mode): 897 module tests pass; the TCP protocol tests give 489 PASS
   and one marked expected failure (Rfc9293ChecksumDefault); 169 unit tests pass; the 306 packetdrill wrappers in the
   image of the CI give 303 PASS and 3 known failures (user-timeout-probe ×2,
   cubic-rack-reo-timeout-retrans-failed-incoming-data).

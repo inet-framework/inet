@@ -161,8 +161,9 @@ R26.
 Not planned: no step and no commitment (R27). The sources and the records of each candidate Cn are in
 `m5-candidates-raw.md` of the evidence folder `/home/projectured/workspace/tcp-model-findings-evidence`.
 
-**The open findings and the sweep:** item 9 (the first window of LinuxTcp, step M3), item 10 (the classes that ignore
-ECE, step M4), and the sweep of the 45 tests that turn the delayed ACK off (step M6, with its list).
+**The open findings and the sweep:** item 9 (the first window of LinuxTcp, step M3), and the sweep of the 45 tests that
+turn the delayed ACK off (step M6, with its list). Item 10 (the classes that ignore ECE, step M4) is repaired by the
+plan `tcp-ecn-classes-and-karn-rule.md`: the four classes decline ECN.
 
 **The loss recovery of `Tcp`:**
 
@@ -171,10 +172,14 @@ ECE, step M4), and the sweep of the 45 tests that turn the delayed ACK off (step
   newlySackedLow stay unset, so the evidence of reordering and of F-RTO is lost.
 - (C15) The reordering window of RACK counts sacked_out as sackedBytes/segSize (Rfc6675Recovery.cc:816).
 - (C49) The go-back after an RTO starts an RTT measurement on a retransmitted segment, against Karn's rule
-  (rfc6298.txt:184-187).
+  (rfc6298.txt:184-187). Repaired by the plan `tcp-ecn-classes-and-karn-rule.md`.
 - (C50) With bytesInFlightRule "linux", the data that the go-back after an RTO skips does not count against rwnd
   (rfc5681.txt:152-154).
 - (C51) `markLost()` keeps the retransmitted mark of a region that was not lost, where Linux clears SACKED_RETRANS.
+- (K1-B2) Limited Transmit during the go-back after an RTO (`TcpConnection::sendOneNewSegment()`) sends new data from
+  SND.MAX but calls `dataSent()` with the go-back position, so an RTT measurement can start on a byte that it does not
+  send, and it sets SND.NXT to that position plus the length of the new segment, so the go-back skips that much data
+  (found by reading in K1 of `tcp-ecn-classes-and-karn-rule.md`; no run).
 
 **ECN and DCTCP:**
 
@@ -187,6 +192,8 @@ ECE, step M4), and the sweep of the 45 tests that turn the delayed ACK off (step
   rfc8257.txt:399-433); group 7 of S9 can have repaired it, so its test comes first.
 - (C39) After an ECN cut DcTcp sets ssthresh to max(3·min(cwnd, snd_wnd)/4, 2·MSS) (a FIXME in processEce); Linux sets
   the cut value (tcp_dctcp.c:118-124).
+- (K1-B1) DumbTcp negotiates ECN and sets ECT, but has no reaction to ECE, as the four classes that now decline ECN
+  had (found in K1 of `tcp-ecn-classes-and-karn-rule.md`).
 
 **The rules of the current RFC in the defaults:**
 
