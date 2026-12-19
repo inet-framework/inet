@@ -47,6 +47,9 @@ class INET_API TcpWestwood : public TcpAlgorithmBase
 
     /** Redefine what should happen when dupAck was received, to add congestion window management */
     virtual void receivedDuplicateAck() override;
+
+    /** No cut and no CWR at an ECN-Echo, so no ECN (RFC 3168 section 6.1.1) */
+    virtual bool supportsEcn() const override { return false; }
 };
 
 } // namespace tcp

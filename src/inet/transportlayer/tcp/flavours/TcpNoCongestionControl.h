@@ -49,6 +49,9 @@ class INET_API TcpNoCongestionControl : public TcpAlgorithmBase
     virtual void established(bool active) override;
 
     virtual bool sendData(bool sendCommandInvoked) override;
+
+    /** No cut and no CWR at an ECN-Echo, so no ECN (RFC 3168 section 6.1.1) */
+    virtual bool supportsEcn() const override { return false; }
 };
 
 } // namespace tcp

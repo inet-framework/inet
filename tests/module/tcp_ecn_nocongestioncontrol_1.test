@@ -1,0 +1,115 @@
+%description:
+TcpNoCongestionControl declines ECN, as the host that requests it and as the host that
+answers. It makes no cut of the congestion window and sends no CWR at an
+ECN-Echo ACK, the response that RFC 3168 section 6.1.2 asks of an ECN sender
+(rfc3168.txt:964-972, 1002-1006). An ECN-setup SYN or SYN-ACK says that the host
+will make that response (section 6.1.1, rfc3168.txt:811-818, 825-828), so
+TcpNoCongestionControl sends neither: a host that is not willing to use ECN clears ECE and CWR
+in its SYN and SYN-ACK (rfc3168.txt:866-868), and without an ECN-setup SYN and
+an ECN-setup SYN-ACK no end sets ECT on its data (rfc3168.txt:847-853). Before,
+TcpNoCongestionControl negotiated ECN and ignored ECE.
+
+Both ends are TcpNoCongestionControl. The client requests ECN (tcpEcnMode = "rfc3168"), and
+the server has the default of Tcp, "passive", which answers an ECN-setup SYN.
+The tester deletes the first SYN as the client sends it, and sets ECE and CWR
+on the second, so that the server receives an ECN-setup SYN whatever the client
+sends. Then the client sends 2000 bytes at t=4, and the server 1000 bytes at
+t=4.5. The client, which requests ECN, logs a warning that it disables ECN;
+the server, in the passive mode, declines silently.
+
+Falsification: a client that requests ECN sends its first SYN with ECE and CWR;
+a server that answers ECN sends its SYN-ACK with ECE; an end that uses ECN sends
+its data with ECT(0).
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+# the stimulus: the first SYN, as the client sends it, is deleted; the tester sets ECE and CWR on the second
+# (ace 3: CWR = 2, ECE = 1), an ECN-setup SYN for the server
+*.tcptester.script="a1 delete; a2 ace 3"
+
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.active=true
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+*.cli_app.tClose=-1s
+*.cli_app.sendScript="4 2000"
+
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.active=false
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.tClose=-1s
+*.srv_app.sendScript="4.5 1000"
+
+*.*_tcp.mss = 1000
+*.*_tcp.tcpAlgorithmClass = "TcpNoCongestionControl"
+*.cli_tcp.tcpEcnMode = "rfc3168"  # the subject: the client requests ECN
+*.srv_tcp.tcpEcnMode = "passive"  # the subject: the default of Tcp, the server answers an ECN-setup SYN
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The handshake. A001 is the SYN as the client sends it: without ECE and CWR, it is no ECN-setup SYN
+%# (rfc3168.txt:797-800). The tester deletes it, and the client sends the SYN again one initial RTO later, 3 s (the
+%# scenario base); the tester sets ECE and CWR on it, A002. B001 answers that ECN-setup SYN without ECE, a SYN-ACK that
+%# is no ECN-setup SYN-ACK (rfc3168.txt:801-804), so the server declines ECN too.
+%contains: postrun-command(1).out
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 65535   Option(s): MaxSegSize(1000)# deleting
+[3.001 A002] A.1000 > B.2000: S E W 0:0(0) win 65535   Option(s): MaxSegSize(1000)# changing ACE bits
+srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+[3.003 B001] A.1000 < B.2000: A S 750500:750500(0) ack 1 win 65535   Option(s): MaxSegSize(1000)
+%#--------------------------------------------------------------------------------------------------------------
+%# The data. Each end sends its data without ECT (rfc3168.txt:847-853): the client its 2000 bytes in two segments,
+%# the server its 1000 bytes. The dump writes ECT(0) after a segment that carries it, and no line has it.
+%contains-regex: postrun-command(1).out
+A\.1000 > B\.2000: A 1:1001\(1000\) ack 750501 win 65535 *\n
+%contains-regex: postrun-command(1).out
+A\.1000 > B\.2000: A P 1001:2001\(1000\) ack 750501 win 65535 *\n
+%contains-regex: postrun-command(1).out
+A\.1000 < B\.2000: A P 750501:751501\(1000\) ack 2001 win 65535 *\n
+%not-contains: postrun-command(1).out
+ECT(
+%#--------------------------------------------------------------------------------------------------------------
+%# The client, which requests ECN, logs why it uses none; the server, in the passive mode of the default, declines
+%# without a warning.
+%contains: stdout
+tcpEcnMode="rfc3168" but tcpAlgorithmClass="inet::tcp::TcpNoCongestionControl" does not react to ECN-Echo; disabling ECN for this connection
+%not-contains: stdout
+tcpEcnMode="passive"
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
