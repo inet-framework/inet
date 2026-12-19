@@ -385,6 +385,30 @@ uint32_t TcpSackRexmitQueue::checkRexmitQueueForSackedOrRexmittedSegments(uint32
     return bytes;
 }
 
+uint32_t TcpSackRexmitQueue::getStartOfNextSackedSegment(uint32_t fromSeqNum, uint32_t toSeqNum) const
+{
+    // RFC 2018 section 5: the SACKed flags go on "for all segments in the retransmission queue
+    // that are wholly contained within" a SACK block; a SACK of a part of a segment marks no segment
+    for (auto start = xmitSegmentStarts.upper_bound(fromSeqNum); start != xmitSegmentStarts.end() && seqLess(*start, toSeqNum); ++start) {
+        auto next = std::next(start);
+        uint32_t segmentEnd = next != xmitSegmentStarts.end() ? *next : end;
+        bool sacked = true;
+        for (const auto& region : rexmitQueue) {
+            if (seqLE(region.endSeqNum, *start))
+                continue;
+            if (!seqLess(region.beginSeqNum, segmentEnd))
+                break;
+            if (!region.sacked) {
+                sacked = false;
+                break;
+            }
+        }
+        if (sacked)
+            return *start;
+    }
+    return toSeqNum;
+}
+
 void TcpSackRexmitQueue::markHeadLost()
 {
     invalidateCounters();
