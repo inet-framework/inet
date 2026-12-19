@@ -1,6 +1,8 @@
 # Repair of the TCP tests after the black-box review
 
-Status: **in work**, 2026-12-09. The user settled all decisions of section 8. S0 is done.
+Status: **done**, 2026-12-19. All steps S0 to S10 are done; the report of S10 is
+`audit/tcp-test-repairs/report.md`, and the model findings without a failing test are in
+[tcp-model-findings.md](tcp-model-findings.md).
 The plan follows `plan/done/tcp-test-review.md` (the review) and its report in
 `audit/tcp-test-review/` of inet-master (`report.md`, `groups.md`, `findings.md`, `verdicts.csv`).
 
@@ -812,7 +814,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     of the S7 landing), `b562b8027d` (R14), `f49bff7a4e` (s8-a), `b1c567f78e` (s8-b), `ce53853b49`
     (R13), `5e1d17920a` (the catalog) and the plan commit `4effd3650c`; `git range-diff` shows each
     equal to the approved commit. The 46 commits of failing tests stay on the branch.
-- [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
+- [x] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
   and the class "not implemented" or "defect". For each defect, a size estimate of the model
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
   diffs of the test and of the proposed repair. Report the list to the user and wait for the
@@ -1646,7 +1648,7 @@ The second session (from 2026-12-09) works on another machine, with other places
         (tcp_enter_cwr()); no failing test yet; the repair chooses between a reaction to ECE and no
         ECN for these classes (R21.5).
         Moved to [tcp-model-findings.md](tcp-model-findings.md) by R24 (its item 10).
-- [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
+- [x] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
   - The review set (2026-12-19, `scripts/s10_review_set.py` of the evidence folder): of the 653 test
@@ -1666,6 +1668,24 @@ The second session (from 2026-12-09) works on another machine, with other places
   - One model candidate: with an SMSS of 1448, `initialWindow = "rfc3390"` gives 4380 bytes, above
     the bound 3 × SMSS of RFC 5681 that `Tcp.ned` names. It moved to M5 of the plan of the model
     findings (R25).
+  - The repairs (decision R25; one Opus agent, 0.55 M tokens, report `runs/s10/repairs/report.md` of
+    the evidence folder): five commits, one for each kind of finding. The model source changes only
+    in comments, each in place: the ranges of `DcTcp.g`, `TcpCubic.hystartDetect` and
+    `TcpCubic.hystartLowWindow` as choices of INET (the form of R13); the guard of `TcpReno` after a
+    timeout as a choice of INET (RFC 5681 leaves these duplicate ACKs free; RFC 6582 and Linux apply
+    the guard, rule D2-B), so `Rfc6582RenoNoFastRetransmitAfterTimeout` keeps TcpReno; and the
+    comment of `TcpSetCorkCommand`, which said that the uncork flushes a held partial (it sends it
+    when Nagle allows it). No strengthened test fails on the model. The suites keep their results.
+  - The check round (packets `s10r2-01` to `s10r2-03`, 0.48 M tokens): 23 of the 24 tests OK. The
+    WEAK point of `tcp_cork_4` (a TCP that ignores the cork gave the same lines) and a wrong section
+    in `TcpReno.ned` (RFC 5681 section 3.1, not 4.3) are repaired as the reviewers gave them, without
+    a third round.
+  - The repairs named four more candidates for M5 of the plan of the model findings: the window 0
+    of the abort RST of `abortRstWithAck` (Linux sends its offered window), the ssthresh of DcTcp
+    after an ECN cut (Linux sets the cut value), the log line "FAILED to set sacked bit" of
+    `TcpSackRexmitQueue::setSackedBit()`, and the initial window above.
+  - Gate A approved on 2026-12-19 ("Yes", 0.2 M more for the landing). S10 used about 3.3 M tokens.
+    The report is `audit/tcp-test-repairs/report.md` (`audit/` is gitignored). Done.
 
 After each stage: rebase, run the module suite and the TCP tests, compare with the S0 baseline,
 commit, and report to the user. A new failure that the stage did not plan is a defect of the
