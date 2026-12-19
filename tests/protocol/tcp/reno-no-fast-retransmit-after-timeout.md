@@ -19,7 +19,7 @@ Linux has the same guard: after an RTO it is in the state `TCP_CA_Loss`, and dup
 
 ## Test scenarios and assertions
 
-**Rfc6582RenoNoFastRetransmitAfterTimeout.** `TcpReno` without SACK, as `examples/inet/tcpwindowscale`; host B offers a window of 1000000 bytes, and host A sends 1000000 bytes. The relay removes every data segment of host A for 50 ms from its 301st segment on, so the retransmission timer of host A expires. In the go-back, the relay removes the 12th data segment of host A, so the later segments of the go-back bring duplicate ACKs. Observers keep the cumulative ACK, its duplicates, the highest octet sent, and that octet at each timeout. Assertions: host A sends no segment again while it holds three duplicates of one ACK and that ACK does not cover more than the highest octet sent at the last timeout; a step observes that case, the third duplicate ACK below that octet (at 1.42777008 s); the run ends with the ACK of all data, after at least one timeout. Before the commit, host A starts a fast retransmit at 1.42777008 s, takes ssthresh and cwnd 68056 from the FlightSize of before the timeout, and sends 35 segments at once; after it, the test passes, and the lost segment leaves at a second timeout (2.4273 s).
+**Rfc6582RenoNoFastRetransmitAfterTimeout.** `TcpReno` without SACK and without timestamps; host A sends 300000 bytes. This paragraph tells the scenario of the test since step S10 of the TCP test repairs, which exempts the heuristics of RFC 6582 section 4 as Rfc6582WestwoodOneFastRetransmitPerWindow does, and TcpReno.ned:10 states the guard as a choice of INET. The scenario of the commit, in which the relay removed every data segment of host A for 50 ms from its 301st segment on and the 12th segment of the go-back, brought the duplicate ACKs after advances of 1 or 2 segments, where the ACK heuristic of RFC 6582 section 4.1 enters fast retransmit, and the timestamps of the default allow the heuristic of section 4.2; in that scenario, before the commit, host A started a fast retransmit at 1.42777008 s, took ssthresh and cwnd 68056 from the FlightSize of before the timeout, and sent 35 segments at once, and after it the lost segment left at a second timeout (2.4273 s). The relay removes the 36th data segment twice (the original and its fast retransmit), the 42nd once and the 50th twice, so the retransmission timer of host A expires (1.205 s). In the go-back, the ACK jumps by six segments to the 42nd and by eight to the 50th, and the copy of the 50th is lost, so the segments after it, which host B already has, bring three duplicate ACKs after an advance of more than 4 SMSS. Observers keep the cumulative ACK, its last advance, its duplicates, the highest octet sent, and that octet at each timeout. Assertions: host A sends no segment again when the third duplicate of one ACK arrives while that ACK does not cover more than the highest octet sent at the last timeout and follows an advance of more than 4 SMSS; a step observes that case (at 1.206 s); the run ends with the ACK of all data, after at least one timeout (2.22 s, after a second timeout at 2.206 s that repairs the 50th).
 
 ## Protocol diagrams
 
@@ -28,13 +28,14 @@ sequenceDiagram
     participant A as host A (TcpReno, no SACK)
     participant R as relay
     participant B as host B
-    A->>R: data, from the 301st segment on
-    Note over R: removes all data of A for 50 ms
+    A->>R: one window of data
+    Note over R: removes the 36th (twice), the 42nd and the 50th (twice)
+    Note over A: the fast retransmit of the 36th is lost
     Note over A: the retransmission timer expires: recover = snd_max - 1
     A->>R: the go-back in slow start
-    Note over R: removes the 12th segment of the go-back
-    R->>B: the later segments of the go-back
-    B->>A: three duplicate ACKs, below recover
+    B->>A: the ACK jumps to the 42nd, then to the 50th
+    Note over R: removes the copy of the 50th
+    B->>A: three duplicate ACKs, below recover, after an advance of 8 segments
     Note over A: before: a fast retransmit, cwnd from the old FlightSize, a burst
     Note over A: after: no fast retransmit
     Note over A: the timer expires again, the lost segment leaves
@@ -49,4 +50,4 @@ sequenceDiagram
 ## Coverage limits
 
 - No test runs `DcTcp` without SACK.
-- The test covers one loss in the go-back. A second loss in one window outside the recovery of a timeout keeps its fast retransmit, and the tests of RFC 5681 cover that case.
+- The test covers one loss in the go-back, after an advance of more than 4 SMSS. A second loss in one window outside the recovery of a timeout keeps its fast retransmit, and the tests of RFC 5681 cover that case.
