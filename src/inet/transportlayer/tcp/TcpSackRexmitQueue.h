@@ -173,6 +173,12 @@ class INET_API TcpSackRexmitQueue
      */
     virtual uint32_t checkRexmitQueueForSackedOrRexmittedSegments(uint32_t fromSeq) const;
 
+    /**
+     * Returns the start of the first segment after fromSeqNum and before toSeqNum that is SACKed
+     * whole, or toSeqNum. A segment is the range between two starts of original transmissions.
+     */
+    virtual uint32_t getStartOfNextSackedSegment(uint32_t fromSeqNum, uint32_t toSeqNum) const;
+
     virtual void markHeadLost();
 
     /**
