@@ -1,0 +1,91 @@
+%description:
+Tests that the tail loss probe (RFC 8985 section 7) acts only with RACK: the
+requirements of RACK-TLP say "TLP requires RACK" (rfc8985.txt:499), and
+lossDetectionMode = "dupthresh" replaces RACK by the loss detection of RFC
+6675, so tlpEnabled, true by default, sends no probe in that mode. The
+scenario is the one of tcp_tlp_8, which probes with RACK: the client sends
+2000 bytes at t=1 in four segments, the tester deletes the last two, and the
+receiver acknowledges 1001 after the second. No probe follows that ACK; the
+retransmission timer repairs the loss one RTO after it, so the client resends
+1001:1501 at t=2.004, and the tester sees it at t=2.005. Linux has no loss
+detection without RACK ("RACK is the only supported loss detection
+algorithm", ip-sysctl.rst:766-770), and its documentation also says that TLP
+requires RACK (ip-sysctl.rst:450-453).
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+*.tcptester.script="a5 delete; a6 delete"  # the last two of the four data segments
+
+*.cli_app.active=true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+*.cli_app.sendScript="1 2000"
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+*.*_tcp.lossDetectionMode = "dupthresh"  # the subject: the loss detection of RFC 6675, without RACK; tlpEnabled keeps its default, true
+*.*_tcp.initialWindow = "rfc3390"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The handshake gives no RTT sample (seedRttFromHandshake = false, the default, Tcp.ned:566). The first two segments
+%# leave at t=1, and the receiver acknowledges them at once, at the second full-sized segment (rfc5681.txt:591-596):
+%# the ACK of 1001 reaches the client at t=1.004, over the two 1 ms links each way, so the first RTT sample is 4 ms
+%# (rfc6298.txt:133-136) and the RTO is 1 s, its lower bound (rfc6298.txt:157-158). That ACK restarts the
+%# retransmission timer (rfc6298.txt:252-254), which expires at t=2.004 and resends the earliest unacknowledged segment,
+%# 1001:1501 (rfc6298.txt:258-259); the tester sees it 1 ms later. With RACK, a probe would follow the ACK of 1001 by
+%# 2*SRTT (rfc8985.txt:968-975), at t=1.012 (tcp_tlp_8); without RACK no probe goes (rfc8985.txt:499), so the client
+%# sends nothing between B002 and A007. A005 and A006 are the two deleted segments, B002 the ACK of 1001.
+%contains: postrun-command(1).out
+[1.001 A005] A.1000 > B.2000: A 1001:1501(500) ack 501 win 5000 # deleting
+[1.001 A006] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000 # deleting
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 5000
+[2.005 A007] A.1000 > B.2000: A 1001:1501(500) ack 501 win 5000
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

@@ -325,7 +325,9 @@ void TcpAlgorithmBase::schedulePto()
 {
     // RFC 8985 section 7.2: not in a fast recovery or in an RTO recovery, not with a
     // SACKed segment, and not with a probe outstanding (Linux sends no second probe).
-    if (!state->tlpEnabled || !state->sack_enabled || state->lossRecovery
+    // "TLP requires RACK" (RFC 8985 section 4, rfc8985.txt:499): no probe with the
+    // DupThresh loss detection of RFC 6675 (lossDetectionMode "dupthresh").
+    if (!state->tlpEnabled || !state->sack_enabled || state->lossDetectionMode != 1 || state->lossRecovery
             || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint))
             || hasSackedSegment() || state->tlpHighSeq != 0
             || state->snd_una == state->snd_max)
