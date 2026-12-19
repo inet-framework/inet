@@ -1,0 +1,54 @@
+%description:
+Tests that a retransmission does not carry data that the receiver SACKed.
+RFC 2018 section 5: "After the SACKed bit is turned on (as the result of
+processing a received SACK option), the data sender will skip that segment
+during any later retransmission" (rfc2018.txt:318-321), and NextSeg() of RFC
+6675 returns a segment that starts at the smallest unSACKed sequence number
+(rfc6675.txt:299-302). The client sends three segments of 300 bytes, and the
+tester deletes the first. The receiver SACKs the other two at once, so RACK
+marks 1:301 lost at its reordering timer, and the client retransmits it. The
+retransmission carries 1:301 alone, not the SACKed 301:901, and its ACK
+acknowledges 901 with no D-SACK block: the receiver got no data twice. Linux
+does not collapse a SACKed skb into a retransmission (tcp_can_collapse(),
+tcp_output.c:3498-3500); tcp_dsack_3 shows the collapse of segments that
+carry no SACK mark.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+
+*.tcptester.cmdenv-log-level=DEBUG
+**.cmdenv-log-level=OFF
+
+*.cli_app.sendScript="1.0 300; 1.0 300; 1.0 300"
+*.tcptester.script="a3 delete"  # the first segment
+
+*.*_tcp.sackSupport = true
+*.*_tcp.nagleEnabled = false
+*.*_tcp.initialWindow = "rfc3390"
+
+include ../../lib/defaults.ini
+
+%# The handshake gives no RTT sample (seedRttFromHandshake = false, the default, Tcp.ned:566). The receiver SACKs each
+%# segment above the gap at once (rfc5681.txt:637-640), and the SACKs reach the client at t=1.004: RACK.rtt and the
+%# minimum RTT are 4 ms, no SRTT is known yet, and no recovery runs, so the reordering window is a quarter of the minimum
+%# RTT, 1 ms (rfc8985.txt:815-821), and 1:301 is lost 5 ms after its send (rfc8985.txt:875-885), at the reordering timer
+%# (rfc8985.txt:858-866). The retransmission ends where the segments that the receiver SACKed whole start
+%# (rfc2018.txt:310-321), and it fills the gap, so its ACK goes at once (rfc5681.txt:641-643) and acknowledges 901
+%# without a SACK block, as no data arrived twice (rfc2883.txt:178-181).
+%contains: stdout
+[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[301,901)
+[1.006 A006] A.1000 > B.2000: A 1:301(300) ack 501 win 16384
+[1.008 B004] A.1000 < B.2000: A 501:501(0) ack 901 win 16384
+
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
