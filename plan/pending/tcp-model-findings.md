@@ -44,7 +44,8 @@ items 9 and 10 are its findings 60 and 61.
 6. A RACK retransmission carries SACKed data (`tcp_dsack_3`, default trace; rfc6675.txt:299-309).
 7. The cwnd of NewReno at a full ACK is min(ssthresh, FlightSize + SMSS), where RFC 6582 says max(FlightSize, SMSS) +
    SMSS (Rfc6582Recovery.cc:59-61; rfc6582.txt:263-266).
-8. Minor: RACK logs a segment as lost by time that the same ACK acknowledges.
+8. Minor: RACK logs a segment as lost by time that the same ACK acknowledges. Withdrawn by R26: no observable effect
+   (M1).
 9. F-s9fr-1: the first window that LinuxTcp offers is advertisedWindow 65535 of Tcp, where Linux 7.1.3 offers
    rounddown(tcp_full_space(), mss), 64240 for an MSS of 1460, in its SYN (tcp_output.c:243-245, 4142-4151, 1653), and
    caps rcv_ssthresh at 65536 - 1460 (tcp_input.c:764-771); `tcp_linux_defaults_1` sets advertisedWindow to 64240 since
@@ -67,9 +68,31 @@ bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 56
 
 ## 4. Steps
 
-- [ ] **M1 Tests of items 1 to 8.** One agent writes a failing test for each item (or shows that the model is right, and
+- [x] **M1 Tests of items 1 to 8.** One agent writes a failing test for each item (or shows that the model is right, and
   the item is withdrawn), with the evidence of its run; black-box review; the user chooses the repairs.
+  - Started on 2026-12-19 with M5 (the user approved about 1.3 M tokens and asked to see the diff of the model when
+    choosing, as in S9). One Opus agent (0.61 M) wrote a new module test for each of items 1 to 7, each failing on the
+    model for its finding alone, and a preview repair of each (series `m1-series`; report `runs/m1/report.md` of the
+    evidence folder `/home/projectured/workspace/tcp-model-findings-evidence`): tcp_tlp_9, tcp_tlp_10,
+    tcp_sack_rto_3, tcp_prr_3, tcp_rack_4, tcp_sack_9 and tcp_newreno_full_ack_1. Item 8 has no observable effect.
+  - Each repair follows the current RFC (D2-B): no TLP in the DupThresh mode; the PTO restarts at an ACK of new data
+    while a probe is out, and its expiry re-arms the RTO; with rule "rfc" the data that the go-back after an RTO skips
+    counts in the window; with RACK the inflight of PRR counts retransmissions by their marks; RACK orders the sends of
+    one simulation time by their events; a retransmission ends before a segment that is SACKed whole; the full ACK of
+    TcpNewReno takes max(FlightSize, SMSS) + SMSS. 133 lines of model source. Two tests change with their repairs:
+    tcp_dctcp_recovery_count_1 (item 5) and tcp_newreno_partial_1 (item 7).
+  - Suites at the tip: 893 module PASS (7 new), 487 TCP protocol PASS and 1 expected FAIL, 169 unit PASS; packetdrill
+    303 PASS and the 3 failures of master (a first form of item 6, a cap at any SACKed byte, broke a Linux script);
+    21 fingerprint runs and 14 statistical tests move (items 2, 3, 4 and 6), each attributed.
+  - The black-box review (packet `m1r-01`, 0.20 M): 8 of the 9 tests OK; tcp_newreno_partial_1 pinned an end time that
+    only option (1) of the full ACK gives (RFC 6582 allows option (2)), and pins only the count of A now.
+  - New candidates for M5: the go-back after an RTO measures the RTT of a retransmitted segment (Karn,
+    rfc6298.txt:184-187); with rule "linux" the skipped data of the go-back does not count against rwnd; `markLost()`
+    keeps the retransmitted mark of a region that was not lost.
 - [ ] **M2 Repairs of items 1 to 8**, as a group of S9: preview, decisions, review, gate A, landing, gate B.
+  - Gate A approved on 2026-12-19 (R26). The landing: one commit for each item with its test, its release note and the
+    re-records of its moved results; item 6 in two commits (the helper of the queue, then the cap), so that each
+    commit that moves a baseline has a small cause.
 - [ ] **M3 Item 9**, the first window of LinuxTcp: a failing test, the measure of its reach in the LinuxTcp tests and in
   packetdrill, the repair, and `tcp_linux_defaults_1` without its own value.
 - [ ] **M4 Item 10**, the classes that ignore ECE: the user decides between a reaction to ECE (with CWR) and no ECN for
@@ -100,4 +123,10 @@ bytes (rfc5681.txt:246-247), and `Tcp.ned` calls 4380 "the upper bound of RFC 56
 
 ## 5. Decisions
 
-None yet. The decisions D2 to D4 and R1 to R25 of the plan of the test repairs hold here.
+The decisions D2 to D4 and R1 to R25 of the plan of the test repairs hold here; the decisions of this plan go on with
+R26.
+
+- **R26 Gate A of items 1 to 8** (2026-12-19, "Yes"; about 0.8 M tokens for the landing): the seven repairs of items 1
+  to 7 as previewed in M1, each by the current RFC; item 8 is withdrawn. The other ways that the preview names (TLP in
+  the DupThresh mode as a choice of INET; a re-arm of the PTO only at ACKs; the Linux re-arm of the RTO from the send
+  time of the head with tlpRule "linux"; option (2) of the full ACK) are not taken.
