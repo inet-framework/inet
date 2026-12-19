@@ -13,5 +13,5 @@ simple DcTcp extends TcpAlgorithm
 {
     parameters:
         @class(DcTcp);
-        double g = default(0.0625); // the estimation gain g of the fraction of marked bytes, alpha (RFC 8257 section 4.2)
+        double g = default(0.0625); // the estimation gain g of the fraction of marked bytes, alpha (RFC 8257 section 4.2); more than 0 and at most 1, else the run stops with an error, a choice of INET: RFC 8257 calls g "a real number between 0 and 1", leaves its selection to the implementation (section 3.3) and calls the values 0 and 1 problematic (section 4.2); Linux takes g = 1/2^dctcp_shift_g with a shift of 0 to 10 (tcp_dctcp.c:60-64), so its gains run from 1/1024 to 1
 }

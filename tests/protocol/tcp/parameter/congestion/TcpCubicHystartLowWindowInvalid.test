@@ -2,7 +2,10 @@
 
 TcpCubic.hystartLowWindow:invalid -- a window below 0 stops the run with an error.
 
-The claim: the code accepts 0 and more.
+The claim (TcpCubic.ned:28): "0 or more, else the run stops with an error, a choice of INET:
+Linux accepts any int (tcp_cubic.c:80) and compares it with the unsigned cwnd (tcp_cubic.c:393),
+so a negative value turns both detectors off there". A TcpCubic that accepts -1 as Linux does
+fails the test.
 
 The classes: linux (16, the default, the value of Linux tcp_cubic.c), other (a larger
 value), invalid (below 0). The code: HyStart acts in slow start when the window is at least hystartLowWindow segments

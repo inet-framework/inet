@@ -2,11 +2,17 @@
 
 DcTcp.g:invalid -- a gain of 0 stops the run with an error.
 
-The claim: the code accepts a gain above 0 and at most 1.
+The claim (DcTcp.ned:16): "more than 0 and at most 1, else the run stops with an error, a choice
+of INET": RFC 8257 calls g "a real number between 0 and 1" and leaves its selection to the
+implementation (rfc8257.txt:354-355); it calls the values 0 and 1 problematic, as g = 0 fixes
+alpha at its start value (rfc8257.txt:527-529), and does not forbid them. Linux takes
+g = 1/2^dctcp_shift_g with a shift of 0 to 10 (tcp_dctcp.c:60-64), so it accepts 1, as the model
+does, and has no gain of 0.
 
 The classes: rfc8257 (1/16, "used in some implementations", rfc8257.txt:526-527), other (another value up to
 1), invalid (0 and less, above 1). The code: DcTcp updates alpha once each window,
-alpha = alpha * (1 - g) + g * F, from 0, and emits it as calcLoad (DcTcp::processEce()).
+alpha = alpha * (1 - g) + g * M, from 1 (rfc8257.txt:345-347), and emits it as calcLoad
+(DcTcp::countBytes()).
 
 Host under test: host1, with DcTcp. Observation: the error, and the exit code of the run.
 

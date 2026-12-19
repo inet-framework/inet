@@ -2,7 +2,9 @@
 
 TcpCubic.hystartDetect:invalid -- a bitmask above 3 stops the run with an error.
 
-The claim: the code accepts 0 to 3.
+The claim (TcpCubic.ned:27): "0 to 3, else the run stops with an error, a choice of INET: Linux
+accepts any int (tcp_cubic.c:77) and reads only these two bits (tcp_cubic.c:396, 428), so 4 turns
+both detectors off there". A TcpCubic that accepts 4 as Linux does fails the test.
 
 The classes: none (0), train (1), delay (2), both (3, the default, the value of Linux
 tcp_cubic.c), invalid (below 0, above 3). The code: HyStart acts in slow start when the window is at least hystartLowWindow segments
