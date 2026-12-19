@@ -2,7 +2,7 @@
 
 Status: **done**: the user closed the plan on 2026-12-19 (R27). Items 1 to 7 are repaired and landed through #1742,
 item 8 is withdrawn, and the rest of the work is in the backlog of section 6, with no step and no commitment.
-Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](../done/tcp-test-repairs.md): step S9 of that
+Created on 2026-12-19 by decision R24 of [tcp-test-repairs.md](tcp-test-repairs.md): step S9 of that
 plan repaired and landed each model finding that had a failing test (49 findings, through #1724 and #1728 to #1738).
 The findings below have no failing test yet, so they are new model work, not repairs of existing tests. This plan holds
 them, so that the plan of the test repairs can close with its step S10.
