@@ -39,8 +39,10 @@ fails. Linux ends a window at an ACK equal to its end (tcp_dctcp.c:133), where R
 open (rfc8257.txt:403-404; DcTcp.ned:10 names the difference), so it closes the second window
 with the second and the third segment only (M = 1), and gives 1024, 1024, 960 and 900 in units
 of 1/1024 (alpha -= alpha >> 4, then += (delivered_ce << 6) / delivered, tcp_dctcp.c:154-163).
-The checks pass under both window rules; with the windows of Linux, M of the second window is 1,
-and that check does not separate the rule without the gain of M.
+With the windows of Linux, M of the second window is 1, and that check does not separate the
+rule without the gain of M. So the test requires M of the second window to lie strictly between 0
+and 1, as the windows of RFC 8257 give it (2/3, by step 4, rfc8257.txt:403-404), the rule of the
+current RFC that DcTcp.ned:10 states; a sender with the windows of Linux fails there.
 
 %# parameter: DcTcp.g
 %# class: rfc8257
@@ -81,7 +83,10 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("load")
                   .first()
                   .capture("marked", [](const PacketEvent& event) { return cValue(event.value); })
-                  .describe("M of the next window")
+                  // 2/3 by the windows of RFC 8257 step 4; with M = 0 or 1 the check below does not
+                  // separate a rule without the gain of M
+                  .assertEvent([](const MatchContext& context) { return context.event.value > 0 && context.event.value < 1; })
+                  .describe("M of the next window, strictly between 0 and 1")
                   .within(1.0))
         // RFC 8257 section 3.3, step 6: DCTCP.Alpha = DCTCP.Alpha * (1 - g) + g * M (rfc8257.txt:414)
         .once(on("host1.tcp").signal("calcLoad")

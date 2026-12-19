@@ -113,9 +113,45 @@ class TcpHystartStimulus
         if (phase >= 1 && now - a1At > smallestRtt + 0.001) {
             EV_INFO << "HyStart stimulus: an ACK train from " << runStartAt << " s to " << now << " s, A1 at " << a1At
                     << " s, the smallest RTT sample " << smallestRtt << " s\n";
+            if (trainAt < 0)
+                trainAt = now;
             return true;
         }
         return false;
+    }
+
+    // For the step that observes the end of slow start, the first value of the ssthresh signal
+    // below infinity, beside a guard that runs followAckTrain() with the same gaps: true when the
+    // ACK that ended slow start extended a run of atAckTrain() and came no later than the ACK at
+    // which atAckTrain() first matches in the run. A round starts in the run by A1, so an
+    // ACK-train detector with an ack delta of maxGap or more ends slow start in the run by that
+    // ACK; an exit at an ACK outside such a run, or later, fails.
+    bool isExitInAckTrain(const MatchContext& context) const
+    {
+        double now = context.event.time.dbl();
+        bool inRunNow = inRun && lastAckAt == now && runStartAt < now;
+        EV_INFO << "HyStart exit at " << now << " s: " << (inRunNow ? "in" : "not in") << " a run of the train from "
+                << runStartAt << " s, A1 at " << a1At << " s, the smallest RTT sample " << smallestRtt
+                << " s, the whole stimulus at " << trainAt << " s\n";
+        return inRunNow && (trainAt < 0 || trainAt == now);
+    }
+
+    // For a guard on packetReceivedFromLower at the TCP of the sender: follows the runs of
+    // atAckTrain() without matching, for isExitInAckTrain().
+    bool followAckTrain(const MatchContext& context, double minGap, double maxGap)
+    {
+        atAckTrain(context, minGap, maxGap);
+        return false;
+    }
+
+    // For a step on packetReceivedFromLower at the TCP of the sender: matches an ACK of new data
+    // whose RTT sample of the oldest segment that it acknowledges first, the sample of the model
+    // (TcpCubic::processAckRttSample()), is at most maxRtt.
+    bool atRttSampleAtMost(const MatchContext& context, double maxRtt)
+    {
+        uint32_t ackNumber;
+        double oldest, newest;
+        return takeSamples(context, ackNumber, oldest, newest) && oldest <= maxRtt;
     }
 
     // For a step on packetReceivedFromLower at the TCP of the sender: matches the ACK at which a
@@ -185,6 +221,7 @@ class TcpHystartStimulus
     int phase = 0;               // 0: up to A1; 1: from A1 up to A2; 2: from A2 up to A3
     uint32_t mark = 0;           // the highest sequence number sent at the start of the phase
     double a1At = -1;
+    double trainAt = -1;         // the ACK at which atAckTrain() first matched in the run; -1: none
     int samplesFromA1 = 0;
 
     void startRun()
@@ -194,6 +231,7 @@ class TcpHystartStimulus
         phase = 0;
         mark = highestSent;
         a1At = -1;
+        trainAt = -1;
         samplesFromA1 = 0;
     }
 

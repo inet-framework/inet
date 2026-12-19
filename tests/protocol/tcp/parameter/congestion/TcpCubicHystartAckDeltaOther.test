@@ -16,7 +16,17 @@ Host under test: host1, with TcpCubic, HyStart and only the ACK-train detector
 host2 and a round trip of 40 ms. host2 has a window of 1000000 bytes and acknowledges each
 second segment (the delayed ACK), so its ACKs come 2.4 ms apart, within the ACK delta of 5
 ms: they form an ACK train, and the delay detector is off, so the queue at the bottleneck can
-not end slow start by HyStart. Observation: level 3, at 1.2 s, HyStart found the exit (at about 0.49 s).
+not end slow start by HyStart. Observation: level 2, the end of slow start, the first value of
+ssthresh below infinity (at about 0.49 s), comes at an ACK of a run of ACKs of host2 more than 2
+ms and at most 5 ms apart (5 ms is the value of this class), in slow start at a window of at
+least 16 segments, and no later than the first ACK of the run that comes more than the smallest
+RTT sample plus 1 ms after A1, the first ACK of the run that acknowledges beyond what host1 had
+sent at its start: a round starts in the run by A1, so the ACK-train detector with an ACK delta
+of 5 ms ends slow start by that ACK (Linux tcp_cubic.c:396-426; TcpHystartStimulus.h gives the
+derivation). An ACK delta of 2 ms, the value
+of Linux, forms no train of such ACKs (TcpCubicHystartAckDeltaLinux), so slow start goes on; a
+model that ignores hystartDetect and ends slow start by the queue, with the delay detector,
+does so at about 0.55 s, after that time. Level 3, at 1.2 s, HyStart found the exit.
 
 %# parameter: TcpCubic.hystartAckDelta
 %# class: other
@@ -25,7 +35,9 @@ not end slow start by HyStart. Observation: level 3, at 1.2 s, HyStart found the
 %# expected-result: PASS
 
 %includes:
+#include <memory>
 #include "ProtocolTest.h"
+#include "TcpHystartStimulus.h"
 
 %global:
 
@@ -34,7 +46,22 @@ using namespace inet::protocoltest;
 
 Define_ProtocolTestProgram()
 {
+    auto stimulus = std::make_shared<TcpHystartStimulus>("host1.tcp.conn-*", 1000);
     return ProtocolTest("TcpCubicHystartAckDeltaOther")
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetSentToLower")
+                                        .filterEvent([stimulus](const MatchContext& context) { return stimulus->recordSegment(context); })
+                                        .describe("each data segment of host1")))
+        // The runs of ACKs more than 2 ms and at most 5 ms apart, in slow start from 16 segments on.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterEvent([stimulus](const MatchContext& context) { return stimulus->followAckTrain(context, 0.002, 0.005); })
+                                        .describe("each ACK of host2")))
+        // The end of slow start: the first ssthresh below infinity (at the establishment, the record
+        // of ssthresh starts with the initial threshold, which is infinite).
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e12)
+                  .assertEvent([stimulus](const MatchContext& context) { return stimulus->isExitInAckTrain(context); })
+                  .describe("the end of slow start, at an ACK of a train of ACKs more than 2 ms and at most 5 ms apart, within a round and the smallest RTT")
+                  .within(1.1))
         .act(action().at(1.2)
                  .describe("the state at 1.2 s")
                  .assertModule("host1.tcp.conn-*", "state.hystart_found == true"));

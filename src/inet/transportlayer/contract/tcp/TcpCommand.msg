@@ -294,7 +294,7 @@ class TcpSetNoDelayCommand extends TcpSetOptionCommand
 //
 // TCP_CORK (setsockopt SOL_TCP): hold sub-MSS partial segments (full segments still
 // flow) until the cork is cleared, an incoming ACK opens the window, or the cork
-// (RTO) timer fires. Clearing the cork (cork==false) flushes any held partial.
+// (RTO) timer fires. Clearing the cork (cork==false) sends a held partial when Nagle allows it.
 //
 class TcpSetCorkCommand extends TcpSetOptionCommand
 {
