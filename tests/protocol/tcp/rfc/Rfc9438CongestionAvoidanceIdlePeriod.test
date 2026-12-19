@@ -26,9 +26,11 @@ than 0.01 segment. Only the Reno-friendly estimate can grow cwnd: W_est grows by
 each ACK, and cwnd SHOULD follow it (rfc9438.txt:558-578). alpha_cubic is 0.53, or 1 once W_est reaches cwnd_prior
 (rfc9438.txt:580-584), which here is the window when ssthresh was set, at the start (rfc9438.txt:391-393), so a sender
 may use 1 from the first ACK. With 1 at each of the 28 ACKs, cwnd grows from 4 to 8.5 segments; with 0.53, to 6.8.
-Linux and `TcpCubic` keep the fixed scale of 0.53 in whole segments and the clamp of 20 ACKed segments for one
-segment of growth (tcp_cubic.c:293-312), and reach 6 segments. Nothing is in flight in the idle period, so no ACK
-comes that W_est could take.
+Linux, and `LinuxTcp` with alphaRule "linux" and cntClamp 20, keep the fixed scale of 0.53 in whole segments and the
+clamp of 20 ACKed segments for one segment of growth (tcp_cubic.c:293-312), and reach 6 segments. `TcpCubic` with its
+defaults takes 1 from the first ACK, as its cwnd_prior is the window at the start of congestion avoidance, 4 segments
+(alphaRule "rfc", TcpCubic.ned:19, 30), and no clamp (cntClamp 0, TcpCubic.ned:21); in whole segments it reaches 8
+segments. Nothing is in flight in the idle period, so no ACK comes that W_est could take.
 With the start of the epoch where the first ACK put it, t is about 5 s at the first ACK after the idle period, and
 W_cubic(t + RTT) is about 55 segments, above 1.5 * cwnd, so the target is 1.5 * cwnd and cwnd grows by half a segment
 at each ACK while the sender fills it (rfc9438.txt:475-487, 623-631); Linux and `TcpCubic` take a count of 2, one
@@ -42,7 +44,7 @@ passes after the idle period keeps cwnd at that value, or at its value before th
 the W_est of alpha_cubic 1 after the 4 ACKs of the first window (4 + 1/4 + 1/4.25 + 1/4.49 + 1/4.71). With the idle
 period left out, each allowed sender grows cwnd to 5.9 segments or more in the 24 ACKs after the write of 5.2 s:
 W_est of alpha_cubic 0.53 from 4 segments reaches 6.5 segments, or 5.9 when only the about 18 ACKs that come while
-the sender fills cwnd count, and `TcpCubic`, with the count of Linux, reaches 6 segments at the 14th of these ACKs.
+the sender fills cwnd count, and `TcpCubic` with its defaults reaches 6 segments at the 10th of these ACKs.
 
 Observation: host A publishes no value of cwnd of 9500 bytes or more until the ACK of the last byte arrives. The bound
 lies 1 segment above the largest window with the idle period left out, and 1.5 segments below the smallest with it

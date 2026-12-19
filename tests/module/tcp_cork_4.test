@@ -2,8 +2,16 @@
 Tests Nagle after an uncork. The client corks and writes 1500 bytes: the
 full-sized segment goes, and the cork holds the 500 bytes after it. The uncork
 at t=1.1 does not send them, because 1000 bytes are not acknowledged and Nagle
-(RFC 9293 section 3.7.4) applies again, as Linux __tcp_sock_set_cork(). The ACK
-at t=1.203 sends them, with PSH.
+(RFC 9293 section 3.7.4) applies again: "If there is unacknowledged data ...
+the sending TCP endpoint buffers all user data ... until the outstanding data
+has been acknowledged" (rfc9293.txt:1860-1863), the default of Tcp
+(minshallNagle = false, Tcp.ned:528). The ACK at t=1.203 sends them, with PSH.
+Linux sends them at the uncork: __tcp_sock_set_cork() pushes the pending data
+(tcp.c:3653), and its Nagle check, that of Minshall, holds a short segment
+only while an earlier short segment is not acknowledged (tcp_output.c:2207-2208,
+2236-2238); here only a full-sized segment is in flight. The RFC decides
+(decision D2-B of the TCP test repairs); tcp_nagle_minshall_1 tests the rule of
+Linux.
 
 %inifile: omnetpp.ini
 [General]

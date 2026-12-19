@@ -2,8 +2,16 @@
 Test Nagle's algorithm: full segment-sized packets should not be delayed.
 (MSS=1024 should be chosen for this test.)
 
-Output is not fully OK -- every socket write causes sending a new segment
-which contradicts with the slow start algorithm...
+The seven writes go out as five segments, by the Nagle algorithm of RFC 9293
+section 3.7.4 (Tcp.ned:522, 528) and slow start. The byte of t=1.0 goes at
+once, as nothing is outstanding, and the bytes after it wait. From t=1.01 a
+full-sized segment waits, but cwnd holds it: the initial window is one
+segment (initialWindow "rfc2001" of tcp-scenario.ini), and one byte is in
+flight. The ACK of that byte, B002, grows cwnd by min(N, SMSS) = 1 byte
+(rfc5681.txt:297-300), so A004 goes alone; its ACK, B003, grows cwnd by 1024
+bytes, and A005 and A006 go. The last byte then waits for their ACK, B004,
+although cwnd would let it go: Nagle holds a segment shorter than the MSS
+while data is not acknowledged (rfc9293.txt:1860-1863).
 
 %inifile: omnetpp.ini
 [General]

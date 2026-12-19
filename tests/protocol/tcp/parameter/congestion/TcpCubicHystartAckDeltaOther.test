@@ -14,8 +14,9 @@ becomes the window. TcpCubic::initializeAlgorithm() checks the values. This test
 Host under test: host1, with TcpCubic, HyStart and only the ACK-train detector
 (hystartDetect 1, a precondition), which sends to host2; the path is host1 -- tap -- router -- host2, with a bottleneck of 10 Mbps from the router to
 host2 and a round trip of 40 ms. host2 has a window of 1000000 bytes and acknowledges each
-second segment (the delayed ACK), so its ACKs come 2.4 ms apart, more than the ACK delta of 2
-ms: they form no ACK train, and only the queue at the bottleneck can end slow start. Observation: level 3, at 1.2 s, HyStart found the exit (at about 0.49 s).
+second segment (the delayed ACK), so its ACKs come 2.4 ms apart, within the ACK delta of 5
+ms: they form an ACK train, and the delay detector is off, so the queue at the bottleneck can
+not end slow start by HyStart. Observation: level 3, at 1.2 s, HyStart found the exit (at about 0.49 s).
 
 %# parameter: TcpCubic.hystartAckDelta
 %# class: other
