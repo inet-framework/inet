@@ -30,7 +30,19 @@ The themes of the 4.8 release notes cover the commits up to 593f579f0c ([plan/do
 3. [x] The other fixes: link layer, applications, mobility and visualizers, protocol elements. Commit.
 4. [x] The changed results and the introduction. Commit.
 5. [x] The corrections of the review. Commit.
-6. [ ] `whatsnew.py` wraps the text (V-3), with tests. Commit.
-7. [ ] `whatsnew.py` takes the order of `doc/whatsnew/order.txt` (V-4), with tests, the README and the rule RR-WHATSNEW-FILE. Commit.
-8. [ ] The section of the version in development in `WHATSNEW` wrapped, and `order.txt` for 4.8. Commit.
-9. [ ] Check: `whatsnew.py check`, the enforcement tests, a trial release, `check-pull-request.sh`. Move this plan to `plan/done/`.
+6. [x] `whatsnew.py` wraps the text (V-3), with tests. Commit.
+7. [x] `whatsnew.py` takes the order of `doc/whatsnew/order.txt` (V-4), with tests, the README and the rule RR-WHATSNEW-FILE. Commit.
+8. [x] The section of the version in development in `WHATSNEW` wrapped, and `order.txt` for 4.8. Commit.
+9. [x] Check: `whatsnew.py check`, the enforcement tests, a trial release, `check-pull-request.sh`. Move this plan to `plan/done/`.
+
+## Results
+
+- The release has 43 entries: 30 incompatible, 8 compatible and 5 fixes. All 86 new entry files are in the themes, and the 20 IEEE 802.11 commits without an entry have text.
+- An independent review (`audit/whatsnew-4.8/review-catch-up-3.md` of the main checkout, not in git) found 1 wrong fact, 3 missing facts and 8 doubtful points. Eight led to a correction. Item 7 (infrastructure links) holds, because the User's Guide also limits Compressed agreements to infrastructure associations; items 11 and 12 (the heading, the credits) follow D-10 and D-3.
+- `whatsnew.py` wraps the release and the preview at 80 columns of text, and it takes the order of `doc/whatsnew/order.txt`. 5 new tests; the 631 enforcement tests pass. A trial release gives 2114 lines, and one configuration line with a long class name is longer than 83 columns.
+- The order of `order.txt` follows the sections of 4.4 to 4.7: TCP, IEEE 802.11, IPv6 with IGMP and MLD, IEEE 802.1ad and Ethernet, the other protocols, then the radio, queueing, protocol elements, PCAP, logging and the test tools, and the summary of the changed results last. The compatible list ends with the examples and the documentation, and the bug fixes start with TCP and IEEE 802.11.
+- `check-pull-request.sh` passes. One note stays: the first paragraph of an older commit body has 127 words.
+
+## Findings outside the release notes
+
+- `doc/src/users-guide/ch-80211.rst` line 244 still says that Ieee80211MgmtAdhoc sends no beacons. With `ibssBssid` set, it sends capability beacons now.
