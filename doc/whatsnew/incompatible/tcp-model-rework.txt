@@ -4,23 +4,28 @@ The TCP model was reworked. A flavour is now a choice of congestion control (ITc
 
 The defaults of Tcp now follow the RFCs. This changes each simulation that uses TCP without setting these parameters (INET 4.7 -> now):
 
-  sackSupport              false             -> true
-  timestampSupport         false             -> true
-  windowScalingSupport     false             -> true
-  delayedAcksEnabled       false             -> true
-  limitedTransmitEnabled   false             -> true
-  advertisedWindow         14 * this.mss     -> 65535
-  mss                      536               -> -1 (1460 for IPv4, 1440 for IPv6)
-  initial window           one segment       -> initialWindow = "rfc3390" (RFC 5681 section 3.1)
-  tcpAlgorithmClass        "TcpReno"         -> "TcpNewReno"
-  initial RTO              3 s               -> initialRto = 1s
-  loss detection           three duplicates  -> RACK-TLP (lossDetectionMode, tlpEnabled)
-  recovery window          halved at once    -> PRR (prrEnabled)
-  growth of cwnd           at each new ACK   -> only while the sender uses cwnd (cwndLimitedSlowStart,
-                                                cwndLimitedCongestionAvoidance)
-  PSH                      never set         -> on the last buffered segment (pushLastBufferedSegment)
-  ECN                      off               -> answers a request (tcpEcnMode = "passive")
-  pmtudEnabled             false             -> true (DF on IPv4 segments)
+  sackSupport            false            -> true
+  timestampSupport       false            -> true
+  windowScalingSupport   false            -> true
+  delayedAcksEnabled     false            -> true
+  limitedTransmitEnabled false            -> true
+  advertisedWindow       14 * this.mss    -> 65535
+  mss                    536              -> -1 (1460 for IPv4, 1440 for IPv6)
+  initial window         one segment      -> initialWindow = "rfc3390"
+                                             (RFC 5681 section 3.1)
+  tcpAlgorithmClass      "TcpReno"        -> "TcpNewReno"
+  initial RTO            3 s              -> initialRto = 1s
+  loss detection         three duplicates -> RACK-TLP
+                                             (lossDetectionMode, tlpEnabled)
+  recovery window        halved at once   -> PRR (prrEnabled)
+  growth of cwnd         at each new ACK  -> only while the sender uses cwnd
+                                             (cwndLimitedSlowStart,
+                                             cwndLimitedCongestionAvoidance)
+  PSH                    never set        -> on the last buffered segment
+                                             (pushLastBufferedSegment)
+  ECN                    off              -> answers a request
+                                             (tcpEcnMode = "passive")
+  pmtudEnabled           false            -> true (DF on IPv4 segments)
 
 The results of TCP simulations differ from INET 4.7 in any case, also because many defects were repaired (see the TCP fixes). LegacyTcp extends Tcp and keeps the old values of the changed defaults:
 
@@ -38,9 +43,9 @@ TcpSocket has new options and flags of the Linux socket API, for example setNoDe
 
 Each connection now records its initial cwnd and ssthresh when it is established, and each later change of ssthresh. The signal ssthresh is a double, and the default initial threshold, which stands for no threshold, is recorded as inf; before, it was an unsigned integer. So the mean and the sum of the vector ssthresh are nan, and a listener of the signal must take a double.
 
-The parameters increasedIWEnabled and ecnWillingness are removed. An ini file that sets them still runs, but the line has no effect, and OMNeT++ gives a warning at the end of the run:
+The parameters increasedIWEnabled and ecnWillingness are removed. An ini file that sets them still runs, but the line has no effect, and OMNeT++ gives a warning at the end of the run. Delete a line with the value false, and replace a line with the value true:
 
-  **.tcp.increasedIWEnabled = true   -> **.tcp.initialWindow = "rfc3390"   (false: delete the line)
-  **.tcp.ecnWillingness = true       -> **.tcp.tcpEcnMode = "rfc3168"      (false: delete the line)
+  **.tcp.increasedIWEnabled = true  -> **.tcp.initialWindow = "rfc3390"
+  **.tcp.ecnWillingness = true      -> **.tcp.tcpEcnMode = "rfc3168"
 
 The C++ state variable increased_IW_enabled is removed too. TcpBaseAlg is now TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old names stay as deprecated aliases in this release. A TCP algorithm outside INET needs more than the rename: it must be written against ITcpCongestionControl and ITcpRecovery, because the split moved much of the protected interface that a flavour overrides.
