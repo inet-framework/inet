@@ -4,10 +4,15 @@ Migrating Code from INET 3.x
 ============================
 Release: |release|
 
-INET-4.7.x (in development)
+INET-4.8.x (in development)
 ---------------------------
 
 .. include-files:: development/*.rst
+
+INET-4.8 (unreleased) — feature release
+---------------------------------------
+
+.. include-files:: 4.8/*.rst
 
 .. _mg:sec:migrationguide:architecture:
 
