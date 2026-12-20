@@ -1,0 +1,55 @@
+# The order of the entries of WHATSNEW for the version in development, the most important first.
+# Each line is the path of an entry file below doc/whatsnew/, for example
+# incompatible/tcp-algorithm-submodule.txt. The release writes the listed entries of each list in
+# this order, and then the entries that this file does not list, in the order of their file names.
+# The release empties the list. doc/whatsnew/README.md says how to order the entries.
+
+# Backward incompatible changes: the main protocols, the other protocols, the infrastructure and
+# the tools, then the summary of the changed results.
+incompatible/tcp-model-rework.txt
+incompatible/tcp-algorithm-submodule.txt
+incompatible/tcp-connection-setup-and-stop.txt
+incompatible/ieee80211-ht-support.txt
+incompatible/ieee80211-block-ack.txt
+incompatible/ieee80211-channel-access.txt
+incompatible/ieee80211-rates-per-receiver.txt
+incompatible/ieee80211-frames-on-the-wire.txt
+incompatible/ipv6-neighbor-discovery.txt
+incompatible/ipv4-igmp-and-mld-corrections.txt
+incompatible/ipv4-ipv6-icmp-and-udp-corrections.txt
+incompatible/ieee8021q-s-tags-and-c-tags.txt
+incompatible/ethernet-csma-cd-and-ethertypes.txt
+incompatible/mipv6-mobile-ipv6-and-pmipv6.txt
+incompatible/ipsec-ah-and-esp-corrections.txt
+incompatible/ospfv3-adjacencies-and-dr-election.txt
+incompatible/rip-and-ripng-corrections.txt
+incompatible/mpls-rfc-3032.txt
+incompatible/dhcp-address-conflict-detection.txt
+incompatible/quic-corrections.txt
+incompatible/applications-tcp-apps-and-tcplwip.txt
+incompatible/rtp-payload-type-10-removed.txt
+incompatible/physicallayer-radio-and-radio-medium.txt
+incompatible/queueing-queries-without-side-effects.txt
+incompatible/protocolelement-new-elements-and-forwarding.txt
+incompatible/networklayer-deleted-interfaces.txt
+incompatible/recorder-pcap-and-pcapng.txt
+incompatible/common-log-formatting-and-packet-descriptions.txt
+incompatible/build-opp-repl-test-tools.txt
+incompatible/tests-changed-simulation-results.txt
+
+# Backward compatible changes: protocols, infrastructure, tests, examples, then documentation.
+compatible/redundancy-vector-recovery.txt
+compatible/tsn-gptp-and-streaming-phy.txt
+compatible/configurator-declared-lans.txt
+compatible/serializer-captured-packets.txt
+compatible/packet-api-additions.txt
+compatible/tests-new-test-suites.txt
+compatible/examples-new-and-repaired-examples.txt
+compatible/doc-documentation-and-website.txt
+
+# Bug fixes: the main protocols first, the other fixes last.
+fixes/tcp-fixes.txt
+fixes/ieee80211-fixes.txt
+fixes/linklayer-fixes.txt
+fixes/physicallayer-fixes.txt
+fixes/common-other-fixes.txt
