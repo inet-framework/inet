@@ -1,3 +1,0 @@
-The send-buffer-limited time of STATUS starts at a transmission of new data, as Linux
-
-The STATUS reply counts the time during which the send buffer limited the sender, as tcpi_sndbuf_limited of Linux. The model also started this time when the writer blocked while data was in flight, before any transmission. Linux starts it only after a transmission of new data that leaves no unsent data while the writer is blocked. Now the model does the same. Simulations that read the send-buffer-limited time of STATUS change.

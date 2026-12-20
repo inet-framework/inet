@@ -1,3 +1,0 @@
-TS.Recent takes the timestamp of a copy that the window test rejects
-
-When an acknowledgment was lost and the sender sent a segment again, the receiver rejected the copy by the window test and kept the older timestamp in TS.Recent, so its acknowledgment echoed the older value. RFC 7323 appendix D updates TS.Recent after the PAWS test and before the window test. Now the copy sets TS.Recent, and the acknowledgment echoes its timestamp. With tsRecentAfterAckCheck (LinuxTcp), only a copy that ends at RCV.NXT does so, as in Linux. Simulations with timestamps and resent segments change in their RTT samples.

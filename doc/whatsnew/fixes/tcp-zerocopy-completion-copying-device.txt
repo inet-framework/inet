@@ -1,3 +1,0 @@
-A zero-copy SEND completes at its end, as Linux on a copying device
-
-INET copies the data of each SEND into its send queue, so it models a device that copies the data. Linux completes the zero-copy notification of such a device at the end of the send call, also when the window holds the data back. The model completed each SEND only when its data was transmitted. Now the completion comes at the end of the SEND. Simulations with zero-copy SENDs change in the times of their completions.

@@ -1,3 +1,0 @@
-DcTcp starts DCTCP.Alpha at 1
-
-RFC 8257 initializes DCTCP.Alpha, the estimate of the marked fraction, to 1, and so does Linux. DcTcp started it at 0, so the first DCTCP reduction of a new flow took almost nothing off its window until the estimate had grown. Now DCTCP.Alpha starts at 1. Simulations with DcTcp change, for example examples/inet/dctcp -c DcTcpIncast.

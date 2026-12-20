@@ -1,3 +1,0 @@
-A record that TCP_CORK or MSG_MORE held carries PSH when the next record sends it
-
-A partial segment that TCP_CORK or MSG_MORE held went without PSH when a later SEND closed it by a record boundary and the next record sent it. Tcp sets PSH on such a held segment, as its parameter documentation says and as Linux marks the tail of each write without MSG_MORE. Now the segment that ends the held record carries PSH. Simulations with TCP_CORK or MSG_MORE and record boundaries change in the PSH flags of their segments.

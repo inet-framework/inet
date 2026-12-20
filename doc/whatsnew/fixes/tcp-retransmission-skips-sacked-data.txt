@@ -1,3 +1,0 @@
-TCP retransmissions skip SACKed segments
-
-A retransmission could carry, after the segment that it repaired, segments that the receiver had already SACKed, up to the maximum segment size. RFC 2018 skips SACKed segments at a retransmission, and Linux collapses no SACKed segment into a retransmission. Now a retransmission ends where a segment that the receiver SACKed whole starts. Simulations with SACK and segments smaller than the maximum segment size change.

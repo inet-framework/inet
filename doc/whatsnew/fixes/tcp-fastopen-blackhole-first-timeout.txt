@@ -1,3 +1,0 @@
-TCP Fast Open turns itself off on a path after the first timeout of its SYN
-
-A Fast Open client recorded a black hole on a path only when its SYN with Fast Open timed out the second time, so the next connection sent its cookie and data again after one timeout. RFC 7413 counts a connection timeout as a negative response, after which the client should disable Fast Open on the path. Now the first timeout records the black hole. LinuxTcp keeps the detection off, as Linux by default. Simulations with Fast Open whose SYN times out change.

@@ -1,3 +1,0 @@
-TcpCubic grows without a cap while it knows no maximum window
-
-Before the first loss and after a retransmission timeout, TcpCubic has no maximum window, and it grew the window by at least one segment for each 20 acknowledgments, as Linux does (cntClamp = 20). RFC 9438 has no such cap: without a maximum window the cubic function starts at the current window. The default of cntClamp is now 0, no cap; LinuxTcp sets 20, the value of Linux. Simulations with TcpCubic that grow their window before the first loss or after a timeout change.

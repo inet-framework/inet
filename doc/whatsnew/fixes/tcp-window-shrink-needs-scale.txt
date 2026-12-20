@@ -1,3 +1,0 @@
-windowShrinkAllowed shrinks the window only with a window scale, as Linux
-
-windowShrinkAllowed follows Linux with tcp_shrink_window=1, and Linux shrinks the offered window only when a non-zero window scale is in effect. The model shrank the window also without a window scale. Now, without a window scale, the window does not shrink and its right edge moves by whole segments. Simulations with windowShrinkAllowed and no window scale change in their offered windows.

@@ -1,3 +1,0 @@
-TcpVegas stays in its linear mode after slow start
-
-When the linear decrease of TcpVegas brought the congestion window below the slow-start threshold, TcpVegas took up slow start again and grew the window while more than beta of its segments waited in the queues of the network. The Vegas paper of Brakmo and Peterson changes from slow start to the linear increase and decrease mode with no way back without a loss, and Linux lowers the threshold to the window at each decrease. TcpVegas now does the same, so its window keeps shrinking while it sees more than beta extra segments. Simulations with TcpVegas change where a decrease brings the window below the threshold, for example with a gamma above beta.

@@ -1,3 +1,0 @@
-Karn's rule holds in the go-back after a retransmission timeout
-
-Without the timestamp option, TCP measures the RTT by timing one segment at a time. After a retransmission timeout, the ACK of the retransmitted segment lets the sender send the next segments again, the go-back, and the first send of the go-back started a new measurement, so its ACK gave a sample from a retransmitted segment. RFC 6298 forbids an RTT sample from a retransmitted segment (Karn's rule). Now the go-back times no segment; the next send of new data starts the next measurement. Connections with the timestamp option do not change: their ACKs echo the timestamp of the copy that arrived, which makes the sample unambiguous.

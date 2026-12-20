@@ -1,3 +1,0 @@
-A CLOSE with queued data enters FIN-WAIT-1 at once
-
-A CLOSE in ESTABLISHED while data of a SEND still waited kept the connection in ESTABLISHED until its FIN went out. RFC 9293 section 3.10.4 queues the FIN behind the data but enters FIN-WAIT-1 at the CLOSE. Now the connection enters FIN-WAIT-1 at once, and the FIN still waits for the data. Simulations whose applications close with unsent data change in the recorded connection states.
