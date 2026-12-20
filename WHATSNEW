@@ -1,11 +1,14 @@
 Recent changes in the INET Framework
 ====================================
 
-INET-4.7.x (in development)
+INET-4.8.x (in development)
 ---------------------------
 
 The entries of this version are files in doc/whatsnew/ until the release. To see
 them as one text, run doc/project/enforcement/whatsnew.py preview.
+
+INET-4.8 (unreleased) — feature release
+---------------------------------------
 
 This is a new feature release in the INET 4.x branch. Its central theme is
 conformance to the standards: the protocol models were measured against the RFCs
@@ -39,6 +42,2084 @@ recovery of IEEE 802.1CB. Many thanks to both of them.
 
 Requires OMNeT++ 6.4 or later. The CI tests this release with OMNeT++ 6.5 on
 Ubuntu 26.04 with clang 21.
+
+Notable backward incompatible changes are the following:
+
+1. TCP model rework: the defaults of the RFCs, LinuxTcp and LegacyTcp
+
+   The TCP model was reworked. A flavour is now a choice of congestion control
+   (ITcpCongestionControl) and of loss recovery (ITcpRecovery). The model gained
+   CUBIC (TcpCubic), RACK-TLP loss detection, Proportional Rate Reduction, F-RTO,
+   the undo of a spurious loss, Accurate ECN, TCP Fast Open, keepalive probes, the
+   path MTU search of RFC 4821, and many parameters that select a behavior of
+   Linux. The documentation of the Tcp module lists each RFC, what the model
+   implements, and where it departs from the RFC.
+
+   The defaults of Tcp now follow the RFCs. This changes each simulation that uses
+   TCP without setting these parameters (INET 4.7 -> now):
+
+     sackSupport            false            -> true
+     timestampSupport       false            -> true
+     windowScalingSupport   false            -> true
+     delayedAcksEnabled     false            -> true
+     limitedTransmitEnabled false            -> true
+     advertisedWindow       14 * this.mss    -> 65535
+     mss                    536              -> -1 (1460 for IPv4, 1440 for IPv6)
+     initial window         one segment      -> initialWindow = "rfc3390"
+                                                (RFC 5681 section 3.1)
+     tcpAlgorithmClass      "TcpReno"        -> "TcpNewReno"
+     initial RTO            3 s              -> initialRto = 1s
+     loss detection         three duplicates -> RACK-TLP
+                                                (lossDetectionMode, tlpEnabled)
+     recovery window        halved at once   -> PRR (prrEnabled)
+     growth of cwnd         at each new ACK  -> only while the sender uses cwnd
+                                                (cwndLimitedSlowStart,
+                                                cwndLimitedCongestionAvoidance)
+     PSH                    never set        -> on the last buffered segment
+                                                (pushLastBufferedSegment)
+     ECN                    off              -> answers a request
+                                                (tcpEcnMode = "passive")
+     pmtudEnabled           false            -> true (DF on IPv4 segments)
+
+   The results of TCP simulations differ from INET 4.7 in any case, also because
+   many defects were repaired (see the TCP fixes). LegacyTcp extends Tcp and keeps
+   the old values of the changed defaults:
+
+     **.tcp.typename = "LegacyTcp"
+
+   LegacyTcp is no copy of the TCP of INET 4.7. It has the repairs too, and it
+   grows cwnd in slow start only while the sender uses it.
+
+   LinuxTcp extends Tcp in the same way, with the defaults of Linux 7.1: CUBIC with
+   the hybrid slow start, an initial window of ten segments, the timers and the
+   delayed ACK of Linux, a receive buffer of 131072 bytes, and the behaviors of
+   Linux that parameters select. These include Dynamic Right-Sizing of the receive
+   buffer with windowAutoTuning up to receiveBufferMax (32 MiB), a window scale
+   that covers receiveBufferMax, dropSynData (drop the data of a SYN without Fast
+   Open), urgentOutOfBand (take the last byte of urgent data out of the stream),
+   and the rules of Linux where they differ from the RFCs, each with a parameter of
+   its own, for example bytesInFlightRule, duplicateAckWindowRule, tlpRule and
+   synAckTsecrCheck. Tcp has no receive buffer apart from the window, keeps the
+   data of a SYN, and treats urgent bytes as ordinary data. A parameter that the
+   ini file sets takes precedence over the defaults of the selected module.
+
+   The documentation of Tcp names its known defects and its differences from the
+   RFCs and from Linux, which doc/project/evidence/model/tcp/state.md lists, and
+   the documentation of LinuxTcp names its differences from Linux 7.1.3.
+
+   The first round-trip measurement now sets SRTT = R and RTTVAR = R/2, as RFC 6298
+   section 2.2 states, so the early retransmission timeout of each TCP connection
+   changes.
+
+   TcpSocket has new options and flags of the Linux socket API, for example
+   setNoDelay(), setCork(), setMaxSeg(), setNotsentLowat(), sendZerocopy(),
+   setTimestamping(), setReceiveBufferSize(), setSynRetries(), the eor flag of
+   send() and connect() with Fast Open, and its STATUS reply fills the fields of
+   TCP_INFO. The connection has the new signals sndMax, delivered and deliveredCe,
+   and Tcp emits packetSentToLower.
+
+   Each connection now records its initial cwnd and ssthresh when it is
+   established, and each later change of ssthresh. The signal ssthresh is a double,
+   and the default initial threshold, which stands for no threshold, is recorded as
+   inf; before, it was an unsigned integer. So the mean and the sum of the vector
+   ssthresh are nan, and a listener of the signal must take a double.
+
+   The parameters increasedIWEnabled and ecnWillingness are removed. An ini file
+   that sets them still runs, but the line has no effect, and OMNeT++ gives a
+   warning at the end of the run. Delete a line with the value false, and replace a
+   line with the value true:
+
+     **.tcp.increasedIWEnabled = true  -> **.tcp.initialWindow = "rfc3390"
+     **.tcp.ecnWillingness = true      -> **.tcp.tcpEcnMode = "rfc3168"
+
+   The C++ state variable increased_IW_enabled is removed too. TcpBaseAlg is now
+   TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old
+   names stay as deprecated aliases in this release. A TCP algorithm outside INET
+   needs more than the rename: it must be written against ITcpCongestionControl and
+   ITcpRecovery, because the split moved much of the protected interface that a
+   flavour overrides.
+
+2. The algorithm of a TCP connection is its submodule
+
+   Each TCP connection now creates its congestion control algorithm (TcpNewReno,
+   TcpCubic, DcTcp and the others) as its submodule algorithm, for example
+   tcp.conn-3.algorithm, of the NED type that tcpAlgorithmClass names. Each
+   algorithm has a simple module type of the same name in
+   inet.transportlayer.tcp.flavours, which extends the new TcpAlgorithm and holds
+   the parameters of the algorithm. Qtenv shows the algorithm of a running
+   connection with its parameters and its state variables. The connection keeps the
+   timers and the signals of the algorithm, so the results do not change.
+
+   The parameters that only one algorithm reads moved from Tcp to the type of that
+   algorithm, so their ini keys change:
+
+     **.tcp.cubicBeta              -> **.tcp.conn-*.algorithm.beta
+     **.tcp.cubicC                 -> **.tcp.conn-*.algorithm.c
+     **.tcp.cubicFastConvergence   -> **.tcp.conn-*.algorithm.fastConvergence
+     **.tcp.cubicTcpFriendliness   -> **.tcp.conn-*.algorithm.tcpFriendliness
+     **.tcp.cubicCntClamp          -> **.tcp.conn-*.algorithm.cntClamp
+     **.tcp.cubicDelta             -> **.tcp.conn-*.algorithm.delta
+     **.tcp.hystart...             -> **.tcp.conn-*.algorithm.hystart...
+     **.tcp.dctcpGamma             -> **.tcp.conn-*.algorithm.g
+
+   dctcpGamma was a parameter of INET 4.7, and Tcp no longer has it. The parameters
+   of CUBIC and HyStart were not in a release. LinuxTcp and LegacyTcp turn HyStart
+   on with a pattern assignment for the algorithms of their connections. TcpVegas
+   has the new parameters alpha, beta and gamma, with the values of its former
+   constants as defaults.
+
+   A TCP algorithm outside INET needs a simple module type that extends
+   TcpAlgorithm, and Define_Module() in place of Register_Class(); without the
+   type, the connection stops with an error. Its initialize() is now
+   initializeAlgorithm(), and the cancelEvent() helper of TcpAlgorithmBase is now
+   cancelTimer(). The C++ class DcTcpFamily is removed: it had no NED type, and no
+   class of INET derived from it; DcTcp derives from TcpReno, and
+   DcTcpFamilyStateVariables stays. C++ code that derived from it derives from
+   TcpClassicAlgorithmBase instead. See the migration guide.
+
+3. The setup of a TCP connection lasts as long as its SYN retransmissions, and
+   the stop of a node closes its connections
+
+   An active open of Tcp no longer fails after 75 s, and a passive open no longer
+   leaves SYN_RCVD after 75 s. The SYN and SYN-ACK retransmissions alone limit the
+   setup (the synRetries parameter, or TcpSocket::setSynRetries() for one
+   connection), as in Linux. With the defaults of Tcp, 12 retransmissions take
+   about 24 minutes; RFC 9293 section 3.8.3 asks for at least 3 minutes (MUST-23).
+   LinuxTcp keeps the 11 s of Linux. When the retransmissions run out, an active
+   open tells the application TCP_I_TIMED_OUT, as connect() of Linux fails with
+   ETIMEDOUT, and a passive open returns to LISTEN, or closes if it was forked.
+   Before, the connection aborted without an indication to the application, and a
+   listener that does not fork closed. The timer that waits for the SEND of a
+   deferred Fast Open SYN is now TcpConnection::deferredSynTimer, with the constant
+   TCP_TIMEOUT_DEFERRED_SYN.
+
+   When a node stops, Tcp now sends a FIN on each connection that its application
+   left open. Its stage of the stop ends when each connection has its data and its
+   FIN acknowledged, or at stopOperationTimeout (2s by default). Before, Tcp
+   deleted all connections at once, without a segment, so the peer kept a half-open
+   connection. During this wait, Tcp ignores the commands of the applications and
+   sends them nothing, because they are down already. stopOperationExtraTime now
+   follows the wait in full, and a negative value no longer stops the run. Set
+   stopOperationTimeout = 0s to delete the connections at once, as before. A crash
+   does not change.
+
+   Simulations in which a SYN or a SYN-ACK gets no answer for more than 75 s, and
+   simulations that stop nodes with open TCP connections, change. See the migration
+   guide.
+
+4. IEEE 802.11 HT support: capabilities, associations and rate selection
+
+   The IEEE 802.11 model now negotiates High Throughput (HT, 802.11n) operation.
+   Management models and validates the HT Capabilities and HT Operation elements.
+   The local HT capabilities follow the channel widths of the transmitter and the
+   receiver and the number of antenna streams, and an HT transmitter and receiver
+   of incompatible types stop the run with an error that explains the problem. The
+   mixed HT mode set has all MCS 0 to 31 for 20 and 40 MHz with both guard
+   intervals. DCF and HCF select their rates from the negotiated MCS, channel
+   width, guard interval and streams, with a fallback to legacy rates.
+
+   Association and reassociation are now transactions. The AP commits an
+   association, with its AID and HT state, only after the station acknowledged the
+   response, so an association whose response fails is not established. A station
+   whose reassociation fails returns to the channel of its old AP. The Beacons and
+   the Probe Responses of an AP advertise the primary channel and the HT operation
+   of the MIB. An associated station refreshes its HT state from the Beacons and
+   the Probe Responses of its AP, and it checks the state again after a change of
+   the channel or the band during the run. An AP refuses the association or
+   reassociation request of a station that is not authenticated with the status
+   unspecified failure, and it ignores a malformed request; before, it wrote the
+   reserved status 9, and a malformed request stopped the simulation. A
+   reassociation to the same AP resets the old Block Ack agreements.
+
+   The default HT operation uses 20 MHz channels. The dimensional packet radio can
+   now use a 40 MHz channel (HT40) on the mapped 5 GHz band and on 2.4 GHz, in the
+   n modes, with the new Ieee80211Radio parameters bondedChannel, channelWidth and
+   secondaryChannelOffset. A bonded AP advertises the width that it applies in HT
+   Operation, a bonded HT40-capable station follows it, and an AP on a 40 MHz pair
+   can serve a 20 MHz station on the primary channel. ac interfaces stay at 20 MHz.
+   The IEEE 802.11 chapter of the User's Guide gives an example.
+
+   An A-MSDU now goes only to a peer whose HT capabilities are known, and its size
+   stays within the A-MSDU limit of HT. A configuration that sent A-MSDUs between
+   stations without HT sends each MSDU alone now. Ieee80211MgmtAdhoc has the new
+   parameters ibssBssid, ssid and beaconInterval: the QoS stations of a configured
+   20 MHz IBSS send capability beacons, so two HT hosts in ad hoc mode learn each
+   other and can send A-MSDUs. Set ibssBssid to the same locally administered
+   unicast address on each host; with the default "", the hosts send no beacons and
+   no A-MSDUs.
+
+   ac interfaces now use the HT capabilities and HT management together with VHT
+   and legacy OFDM. The advertised and negotiated HT operation stays limited to 20
+   MHz and four spatial streams. The added HT modes can change the ACK and CTS
+   candidates and the steps of adaptive rate control. An ac AP needs a band with
+   standard channel conversion: the new band "5 GHz (mapped 20 MHz)" gives the
+   standard channels 36, 40, 44 and 48 for HT management, and the supplied ac
+   configurations now use it at 5180 MHz. This change of the frequency can change
+   propagation results and fingerprints. The band is not a complete model of a
+   regulatory domain. See the migration guide and the IEEE 802.11 chapter of the
+   User's Guide.
+
+   The timing follows the standard more closely. With a short guard interval, HT
+   and VHT DATA symbols take 3.6 us, and HT-mixed and VHT round the whole DATA part
+   up to 4 us; before, each symbol took 4 us. The HT duration at 2.4 GHz includes
+   the signal extension of 6 us. HT counts its BCC encoders, and so its tail bits,
+   from the data rate with a long guard interval, and the rate of the HT and VHT
+   SIGNAL fields does not depend on the guard interval of the DATA. Response
+   deadlines and TXOP timing use the HT and VHT receive-start delay of 24 us;
+   before, a legacy mode at the start of a mixed mode set could give the timing. HT
+   Operation keeps the RIFS Mode, and the MIB permits RIFS under unprotected HT
+   operation and clears the permission for VHT. Rx detects a permitted RIFS from
+   local HT receptions with the same transmitter and receiver addresses, when the
+   preceding frame needs no SIFS response, has signal extension evidence and the
+   BSS permits RIFS at the start of the reception; non-QoS configurations give no
+   RIFS evidence. INET has no RIFS transmission scheduler. A sender estimates a
+   response from the HT capabilities of the recipient; before, it used the wrong
+   peer. These corrections can change airtime, response reservations, timeouts,
+   TXOP admission and simulation results.
+
+   This change requires the modification of C++ code that implements IEEE 802.11
+   modes or rate selection outside INET. IIeee80211Mode has eight new pure virtual
+   methods: getModulationClass(), getLegacyPreambleType(), getNonHtReferenceRate(),
+   getHtMcsIndex(), isHtShortGuardInterval(), getVhtMcsIndex(),
+   isVhtShortGuardInterval() and getSignalExtensionTime(). Ieee80211ModeBase gives
+   default values for subclasses. Ieee80211ModeInd gives the received signal
+   extension, or a negative value when it is not available. The response queries of
+   IRateSelection and IQosRateSelection take a ResponseQueryRole: PREDICT for the
+   estimate of a sender, RESPOND for the response of a recipient. See the migration
+   guide.
+
+   The HT capabilities, the association transactions, HT40, the A-MSDU rules and
+   the HT timing were contributed by Miguel González-López.
+
+5. IEEE 802.11 Block Ack: immediate Compressed Block Ack, and a repaired
+   agreement lifecycle
+
+   With isBlockAckSupported = true, HCF now uses immediate Compressed Block Ack by
+   default. Eligible HT infrastructure links and the supported ac path set up
+   agreements and answer with Compressed Block Ack frames of 32 bytes with the FCS;
+   a link keeps Normal Ack when the local or the peer HT state is not usable. The
+   new Hcf parameter blockAckVariant selects "compressed" (the default) or "basic",
+   the Basic Block Ack of IEEE Std 802.11e-2005. Both endpoints must select the
+   same variant, because ADDBA does not negotiate it: a BAR of the other variant
+   stops the simulation with a message that names the peer, the TID and the
+   variants. Select "basic" to keep Block Ack on links without HT. The existing
+   Block Ack, TXOP, QoS and fragmentation demonstrations select it.
+
+   With a Compressed agreement, fragmentation is off for its peer and TID, a BAR
+   uses a legal non-HT rate (so a configured controlFrameBitrate must be one), and
+   HCF aggregates DATA only when the complete exchange fits. A received frame can
+   wait behind missing sequence numbers until a later BAR or another recovery.
+   Multi-TID Block Ack, the delayed Basic variant, the A-MPDU requirements of n and
+   ac, complete VHT transfers and MAC stop and start recovery are not modeled yet.
+
+   The agreement lifecycle follows IEEE Std 802.11-2024 more closely. The setup
+   matches the peer, the TID and the dialog token, and the response of the
+   recipient decides the buffer size, the inactivity timeout and the use of A-MSDU.
+   HCF holds new DATA back during setup and recovery, and the wait for the response
+   starts after the ACK of the request (addbaFailureTimeout, 100 ms by default).
+   Lifetime expiry, an RTS failure or an internal collision of the first DATA ends
+   an agreement, and after the final DATA the originator sends a DELBA, so a later
+   burst can need a new ADDBA exchange. Basic BAR selection is separate for each
+   peer and TID, so a BAR can come below the configured threshold. A retransmitted
+   QoS DATA after failed Block Ack feedback has the Retry bit.
+
+   A TXOP that opens with Basic Block Ack DATA now starts with RTS/CTS, also for a
+   frame below the RTS threshold, as IEEE Std 802.11-2012 section 9.21.3 requires;
+   the new QosRtsPolicy parameter requireRtsCtsForBasicBlockAckOpening, true by
+   default, is for experiments only. Basic Block Ack now requests its feedback
+   inside the TXOP. A DATA frame reserves the airtime of a due BAR and its reply
+   when they fit, also with a zero TXOP limit, and the BAR follows after SIFS; a
+   BAR that does not fit waits for a new channel access. New Hcf parameters control
+   this: basicBlockAckReqRetryLimit (2 by default) is the number of times that an
+   unanswered BAR is sent again in a new TXOP before the DATA;
+   basicBlockAckReqMaxDelay (0 s) lets a partial batch collect more DATA before the
+   BAR; basicBlockAckIdleGrace (0 s) keeps a completed agreement for the next
+   burst; and basicBlockAckAirtimeUrgency (false), only with a positive
+   basicBlockAckReqMaxDelay, lets a ready fragment continue the TXOP when the
+   fragment and its feedback fit before the DATA expires.
+
+   The recipient delivers complete units in the cyclic order of the sequence
+   numbers, across gaps and window moves, and a Basic recipient counts all
+   fragments of one MSDU as one buffer position. An association reset discards the
+   old buffered units and the QoS DATA for the old peer. The serializer supports
+   the complete Type field of 4 bits, both BAR variants have 24 bytes with the FCS,
+   a Basic producer must keep the reserved bits that overlap Type zero, and MPDU
+   deaggregation stops at an invalid delimiter.
+
+   These changes alter the exchanges, airtime, delivery, results and fingerprints
+   of Block Ack configurations. C++ code that implements Block Ack parts outside
+   INET must change: agreement handlers, recipient services, management, QoS ACK
+   policies (isBlockAckReqNeeded() and computeBlockAckReqParameters() take the
+   agreement handler, and computeBlockAckReqParametersAfterData() is new),
+   in-progress queues (getPendingFrameFor() and getOutstandingFrames()), QoS data
+   services (IOriginatorQosMacDataService gives a DATA preview before extraction),
+   rate selectors, frame sequences and IRx. BlockAckReordering returns the ordered
+   ReleasedFrames, and the protected getEarliestCompleteMsduOrAMsduIfExists() is
+   deprecated and stays for one release. The IEEE 802.11 Block Ack sections of the
+   migration guide give the details.
+
+   The Block Ack work was contributed by Miguel González-López.
+
+6. IEEE 802.11 channel access: TXOP protection, NAV, recovery and QoS DATA
+   lifetime
+
+   HCF now keeps the exchanges of a TXOP inside its limit and its reservation.
+   Before each additional exchange, it checks the complete cost, with RTS/CTS, the
+   response and the interframe spaces: the exchange must be shorter than the rest
+   of the reservation (TXNAV), and with its leading SIFS it must fit into the rest
+   of a positive TXOP limit. A frame that does not fit waits for a new channel
+   access, without a retry increment. This holds with Block Ack support off and
+   with Basic Block Ack; active Compressed agreements have a check of their own.
+   The first exchange of a TXOP proceeds also when it is longer than the limit. A
+   zero limit permits one packet, and now also its successive fragments. Before,
+   TxopProcedure::getRemaining() gave the elapsed time, so HCF compared with the
+   wrong value.
+
+   The new TxopProcedure parameter protectionMechanism selects what a frame
+   reserves. "single", the default, reserves the current exchange and at most one
+   successor. "multiple" reserves the rest of the TXOP: for example, a PPDU of 200
+   us in a TXOP of 1024 us advertises 824 us. With multiple protection, HCF expects
+   the slowest response of the local mode set and no propagation delay. The Hcf
+   parameters multipleProtectionResponseAirtimeBound,
+   multipleProtectionResponseRoundTripTimeBound, zeroLimitFragmentRoundTripTime and
+   zeroLimitBasicBlockAckAirtimeBound give the values of a scenario instead. The
+   IEEE 802.11 chapter of the User's Guide explains the rules and the limits.
+
+   CTS, ACK and Basic Block Ack responses keep their Duration fields, but they no
+   longer extend the local NAV of the recipient, so a recipient can answer another
+   RTS of the same holder. The Duration fields of the transmitted headers are
+   rounded up to whole microseconds, a response duration is never negative, and the
+   reserved and special Duration/ID values of a received frame make no reservation
+   in a response. Rx keeps TXNAV apart from the received NAV, and TXNAV blocks
+   contention also after the end of the TXOP. A radio command waits until Tx
+   completes an accepted transmission, with the SIFS before a response.
+
+   Each access category now has one retry counter and one contention window for its
+   management and QoS DATA frames, as IEEE Std 802.11-2024 section 10.23.2.2
+   states. Before, a management failure changed the best-effort window, also for
+   voice. The short retry limit of the access category applies to QoS DATA too. The
+   module hcf.edca.mgmtAndNonQoSRecoveryProcedure moves below each edcaf[i]. The
+   signal and the statistic contentionWindowChanged move from
+   edcaf[i].recoveryProcedure to edcaf[i]: update the configuration, the signal
+   subscriptions and the result selectors. The retry counters of the frames are
+   separate for each receiver. An access category without a frame no longer takes
+   part in an internal collision.
+
+   HCF discards QoS DATA when its lifetime expires, with Block Ack support on or
+   off. The new parameter msduLifetime of each edcaf[i], 0.512 s by default, starts
+   when the MAC accepts the frame, so DATA can expire in the queue. The value must
+   be positive and finite; set a long one, for example 100s, to keep the DATA. The
+   statistic packetDropLifetimeExpired counts these drops. A congested simulation
+   can therefore send newer DATA.
+
+   These changes can change the results of each IEEE 802.11 simulation with QoS.
+   They require the modification of C++ code that implements MAC parts outside
+   INET: ITx (hasTransmission(), and an explicit updateLocalNav in
+   transmitFrame()), IRx (invalidateInterframeHistory() and the TXNAV operations),
+   QoS recovery procedures (edcaTransmissionFailed() and txopCompleted()),
+   contention window calculators (IEdcaCwCalculator), frame sequence callbacks, ACK
+   policies and radios. See the migration guide.
+
+   The channel access work was contributed by Miguel González-López.
+
+7. IEEE 802.11 rates for each receiver, and the rate state of the MIB
+
+   IEEE 802.11 rate control now selects and adapts the transmission rate separately
+   for each peer. Before, a rate control kept one adaptive state for the module, so
+   the feedback of all peers gave one rate. The getRate() method of the
+   IRateControl C++ interface, which AarfRateControl and OnoeRateControl implement,
+   therefore takes the MAC address of the receiver. A rate control outside INET
+   does not compile until its getRate() takes the new argument; a model that only
+   configures a rate control is not affected. Group-addressed frames, which get no
+   acknowledgement and therefore no feedback, now take a mandatory rate. RTS and
+   the ordinary ACK and CTS take their rate by the legacy rules, an HT CTS answers
+   only an HT RTS when the peer meets the conditions, and a fallback takes only a
+   rate that both stations can use; before, a response could take an HT mode or a
+   rate that the peer did not advertise. A configured ACK or CTS mode applies also
+   to a frame from a generic PHY without a mode.
+
+   RateSelection and QosRateSelection have the new parameter
+   dataFrameBitratePerReceiver, a map from the module path of a peer interface to a
+   bitrate, which gives the rate of the unicast data frames for each peer. It is
+   empty by default, and dataFrameBitrate, which gives one rate for the whole
+   interface, does not change. The datarateChanged signal of the rate controls now
+   carries the name of the receiving station, and the new statistic
+   dataratePerStation records one data rate vector for each peer; the
+   datarateSelected signal of Dcf and Hcf carries it too. The aggregate
+   datarateChanged statistic records other values now: the rate control reports no
+   rate when the mode set changes, and it reports one when it first sees a station.
+
+   The Management Information Base (MIB) now stores the supported, basic and
+   operational rate sets of the local station, of the BSS and of each peer, and a
+   rate set can be unknown or a known empty set. Full and simplified management
+   fill these records from the advertisements and the accepted associations, and
+   they clear them at a departure, at the loss of an association and at a stop. The
+   Beacons of the associated AP refresh the BSS and peer rates of a station. The
+   legacy rate records leave out the BSS membership selectors. The new signal
+   rateStateChanged reports a committed change of a rate, of the HT capabilities or
+   of the channel operation. Its value is true, without a details object, and a
+   listener queries the MIB for the new state. An equal update and an empty
+   teardown emit no signal, and a listener can install new peer state from the
+   callback of a teardown. The MIB commits related changes together, before one
+   notification, and the setters check a rate set before they commit it. Management
+   rejects rates that are not finite numbers, and a malformed rate element keeps
+   the committed records and emits no signal. The setters for one value keep their
+   behavior. The built-in rate selectors keep their behavior.
+
+   Ieee80211Mac has the new signal frameTransmissionOutcome and the new statistics
+   frameTransmissionOutcome, frameAcked, frameRetryLimitReached and
+   frameDroppedBeforeTx. DCF and HCF emit the signal for a management frame when it
+   is acknowledged, when it reaches the retry limit, or when it is dropped from the
+   queue. The results of each IEEE 802.11 simulation have these statistics.
+
+   These changes can change the statistical results of simulations with an adaptive
+   rate control, where a station sends to several peers or sends group-addressed
+   traffic. See the migration guide for the MIB.
+
+   The rate state of the MIB, the frame outcome statistics and the rates of the
+   control frames were contributed by Miguel González-López.
+
+8. IEEE 802.11 frames on the wire follow the standard
+
+   The IEEE 802.11 serializers now write and read the frames in the byte order and
+   the layout of the standard. The QoS Control field uses the standard bit
+   positions. Sequence Control and the numeric fields of management frames are
+   little-endian. The Timestamp of Beacons and Probe Responses is the TSF in
+   microseconds; before, it was the raw simulation time. The Association ID has its
+   marker bits on the wire, and the MIB allocates the AIDs. ADDBA and DELBA use the
+   standard parameter set layout. The A-MPDU delimiter keeps all 12 bits of the
+   length and has a real CRC, and a delimiter with errors is marked incorrect.
+   A-MSDU construction fills the transmitter address and the outer BSSID. The Block
+   Ack Request is 20 bytes without the FCS; before, it was 38 bytes. The BA Control
+   field is little-endian, so a Compressed Block Ack is no longer read as Basic.
+
+   The PHY layer writes the legacy PHY headers (FHSS, DSSS and IR), the HT-SIG
+   field and the SIGNAL field of the layered OFDM model on the wire. The DSSS
+   header carries the rate and the transmission time in microseconds, with the
+   length extension bit at 11 Mbit/s, and the FHSS header carries the PSDU length
+   and the rate; both carry a CRC of the header. Before, the DSSS header had no
+   CRC, and its LENGTH was the count of octets. OFDM radios generate and check the
+   SIGNAL parity and refuse undefined RATE codes, also in noncompliant operation.
+   HR/DSSS and ERP transmissions carry their own PHY protocol identities, and VHT
+   transmissions carry the VHT PHY header; before, they carried the HT header.
+
+   Management frames keep more of their content. The model has the eosp bit of the
+   data header, the Capability Information, the Listen Interval, all subfields of
+   HT Capabilities and HT Operation, and the unmodeled information elements without
+   a change. The deserializer creates the requested type of management body, checks
+   the SSID and Supported Rates elements, and keeps the Current AP address of a
+   Reassociation Request. Each data subtype deserializes, an action frame of an
+   unmodeled category is kept as Ieee80211ActionFrameOther, and the body of a
+   protected frame is not dissected. The legacy operational rate set is encoded
+   apart from the HT and VHT rates.
+
+   AP beacon intervals are rounded down to whole TUs of 1024 us, for the schedule
+   and for the advertisement: 100ms becomes 99.328ms. A configured interval must be
+   from 1 to 65535 TUs. Beacon and Probe Response frames encode the DSSS Current
+   Channel for 2.4 GHz, and their channelNumber field is a standard channel number,
+   with -1 for an absent element; the radio channel parameters and the scan results
+   stay internal indices. The mesh reason code for no forwarding information is 62,
+   not 60. Non-QoS Data no longer shares the duplicate cache of QoS TID 0. The
+   layered error models no longer give the tags of the transmitted packet to the
+   received packet. A receiver drops an A-MSDU with an invalid subframe length or
+   alignment before deaggregation.
+
+   These corrections change packet bytes, some frame lengths and the timing, so the
+   packet data fingerprints (~tND) and some trajectories of IEEE 802.11 simulations
+   change. A model that makes its own frames should follow the migration guide.
+
+   The corrections of the management, data, Block Ack action and aggregation
+   frames, of the PHY headers and of the error models were contributed by Miguel
+   González-López.
+
+9. IPv6 Neighbor Discovery and address autoconfiguration
+
+   A router now answers every Router Solicitation. Before, an interface answered
+   the first one and ignored the next ones until its next periodic Router
+   Advertisement, so a host that sent its solicitation second got no global address
+   and could not be reached, without an error. The first three Router
+   Advertisements of an interface now come at most 16 s apart
+   (MAX_INITIAL_RTR_ADVERT_INTERVAL, RFC 4861 section 6.2.4); before, the first
+   periodic advertisement came 198 to 600 s after the start. The advertising timer
+   starts when the router has booted (routerBootupTime), a multicast answer to a
+   solicitation restarts it, and a router keeps the minimum delay between
+   advertisements of section 6.2.6.
+
+   Datagrams and Router Advertisements take the values of RFC 4861. A datagram
+   whose transport gives no hop limit leaves with the CurHopLimit of its outgoing
+   interface, 64 by default or the Cur Hop Limit of the last Router Advertisement;
+   before, it left with the constant 30. The defaults of Ipv6RoutingTable are
+   advCurHopLimit = 64 (it was 30) and advLinkMtu = 0 (it was 1280), and a Router
+   Advertisement carries an MTU option only when advLinkMtu is not 0, so with the
+   defaults it is 8 octets shorter; set advLinkMtu to keep the option. A host sends
+   datagrams of at most the LinkMTU that an MTU option sets, from 1280 to the MTU
+   of the interface, which is the default (it was 1280). Address resolution and the
+   probes of Neighbor Unreachability Detection wait the RetransTimer that a Router
+   Advertisement sets. The default of AdvRetransTimer is 0 (it was 1), so a router
+   with the default leaves the field unspecified; before, Duplicate Address
+   Detection read that field, in milliseconds, as seconds.
+
+   A host processes a Router Advertisement also during Duplicate Address Detection:
+   the Default Router List and the parameters of the link follow it, and its
+   prefixes wait until the detection ends. A host accepts a Router Advertisement
+   without a Prefix Information option, which RFC 4861 section 6.1.2 does not
+   require. With dupAddrDetectTransmits = 0, an interface no longer sends a
+   Neighbor Solicitation before the address becomes permanent. The new parameter
+   sendGratuitousNa of Ipv6NeighbourDiscovery, false by default, lets each address
+   announce itself with an unsolicited Neighbor Advertisement when Duplicate
+   Address Detection completes. A solicited Neighbor Advertisement that makes a
+   Neighbour Cache entry REACHABLE restarts its ReachableTime, so such runs send
+   fewer probes. A Redirect carries the Target Link-Layer Address option and the
+   Redirected Header option (the new class Ipv6NdRedirectedHeader), with as much of
+   the invoking packet as fits into 1280 octets.
+
+   Ipv6NetworkConfigurator now assigns a global address as tentative when the
+   interface does Duplicate Address Detection (dupAddrDetectTransmits above 0), and
+   Neighbor Discovery tests it when the node has booted. The address becomes usable
+   about one to two seconds after the boot; set dupAddrDetectTransmits to 0 to keep
+   the old behavior. An address whose valid lifetime ends is now removed at that
+   instant, with the ipv6AddressRemoved signal, and the interface leaves its
+   solicited-node group; before, the address stayed the preferred source address.
+
+   Three defects that stopped or corrupted a simulation are corrected. Duplicate
+   Address Detection of an address stops when the address is removed; before, it
+   completed for an address that the interface no longer had. A second start of
+   Router Discovery on an interface restarts the running process; before, two
+   processes ran side by side, and the run stopped with "Cannot cancel another
+   module's self-message", heap corruption or a segmentation fault. With
+   Ipv6NetworkConfigurator, a router interface holds its configured global address
+   once; before, Ipv6NeighbourDiscovery assigned it a second time, with a second
+   ipv6AddressAssigned and interfaceIpv6ConfigChanged signal.
+
+   Ipv6TunnelInterface did not declare the isWireless parameter, so
+   Ipv6NetworkConfigurator joined all tunnel interfaces of the network into one
+   wireless LAN, and a tunnel entry point could get a route to its own exit point
+   through the tunnel. Each tunnel interface is now a link of its own, also for
+   Ipv4NetworkConfigurator and NextHopNetworkConfigurator, so the results of
+   simulations with more than one Ipv6TunnelInterface change.
+   Ipv6NetworkConfigurator dumps a host that is left to dynamic configuration as
+   addr=dynamic.
+
+   These corrections change the trajectories and the fingerprints of IPv6
+   simulations: the hop limit of most datagrams changes, the Router Advertisements
+   are shorter and come earlier, and configured addresses are tested, for example
+   in the MLD, Mobile IPv6, PMIPv6, OSPFv3 and PIM examples over IPv6.
+
+10. IGMP and MLD follow RFC 9776 and RFC 9777
+
+   The messages follow the RFCs on the wire. IGMPv3 and MLDv2 Queries carry the QRV
+   and the QQIC of their querier; before, both fields were 0. IGMP Reports and
+   Leaves, also those of the IGMPv2 mode, have the precedence Internetwork Control
+   (Type of Service 0xc0). Every MLD message carries the Router Alert option of RFC
+   2711 in a Hop-by-Hop Options header (the new class Ipv6RouterAlertOption), and a
+   multicast router delivers a multicast datagram locally when it carries the
+   option; before, it delivered each ICMPv6 multicast datagram locally. The Ipv6
+   module counts the extension headers that a sender requests with an
+   Ipv6ExtHeaderReq tag in the Payload Length; before, the receiver cut off the end
+   of the message. In the "computed" checksum mode, the checksum of each ICMPv6
+   message covers the pseudo-header of the IPv6 datagram (RFC 4443 section 2.3),
+   with the new Icmpv6::insertComputedChecksum(); before, a real node or a capture
+   tool rejected each message. The "declared" mode, the default, does not change.
+
+   Every MLD message leaves from the link-local address of its interface (RFC 2710
+   section 3, RFC 9777 section 5); before, it left from the global address. Before
+   Duplicate Address Detection has tested the link-local address, a Report or a
+   Done leaves from the unspecified address (RFC 3590 section 4, RFC 9777 section
+   5.2.14), and the node reports its groups again when the address becomes valid. A
+   node discards a Report or a Done from the unspecified address, and a router does
+   not forward a multicast datagram from the unspecified address (RFC 4291 section
+   2.5.2). The querier of an interface starts when the interface has a tested
+   link-local address, up to about 2 s after the start. An IPv6 interface joins the
+   solicited-node multicast group of each of its unicast addresses when it gets the
+   address, before the detection, so with MLD on, a node reports these groups too.
+   Ipv6InterfaceData emits interfaceIpv6ConfigChanged when an address becomes
+   tentative or valid.
+
+   Some defaults take the values of the RFCs. The unsolicitedReportInterval of
+   Igmpv3 and Mldv2 is 1 s (it was 10 s), and their groupMembershipInterval is 270
+   s with the other defaults (it was 260 s). The timer of a router for an older
+   host has the new parameters olderHostPresentInterval of Igmpv3 and
+   olderVersionHostPresentInterval of Mldv2, 260 s with the defaults. The IGMPv2 or
+   IGMPv1 mode of an Igmpv3 host lasts for the Older Version Querier Present
+   Interval, 350 s with the defaults, and the MLDv1 mode of an Mldv2 node 260 s;
+   before, both lasted 255 s.
+
+   Hosts and routers follow the state machines of the RFCs. A second change of a
+   group merges the pending State-Change Report. In the IGMPv1, IGMPv2 and MLDv1
+   modes, a host delays its answer to a Query by a random time, stops it when it
+   hears the Report of another member, repeats the Report of a join, and sends a
+   Leave or a Done only when it sent the last Report; before, each member answered
+   at once. A change of the compatibility mode cancels the pending timers. An
+   answer to a Query leaves out the groups that the host left, and records with no
+   sources. The S flag of a specific Query comes from the lowered timer, and the
+   specific Queries keep their retransmission state, so a Report no longer ends
+   them, and a source that the last member blocks stops after the Last Member Query
+   Time; before, it stayed forwarded up to 260 s.
+
+   IPv4 and IPv6 forward a multicast datagram onto a leaf interface only when the
+   interface has a listener of its source, so the source lists of IGMPv3 and MLDv2
+   now have an effect on the data. Before, a listener of the group was enough, and
+   Ipv4InterfaceData::hasMulticastListener(group, source) gave the opposite answer.
+
+   The new parameter routerVersion of Igmpv3 (default 3) selects the IGMPv2 or
+   IGMPv1 mode of a router, and an older General Query puts the router into that
+   mode on its interface, with a warning. routerVersion of Mldv2 (default 2)
+   selects the MLDv1 mode of a router; RFC 9777 leaves that mode to the
+   administrator, so an MLDv1 Query gives only a warning. An Mldv1 node ignores an
+   MLDv2 Report, and reads an MLDv2 Query as an MLDv1 Query; before, both stopped
+   the simulation. With computed checksums, PimChecksumInsertionHook no longer
+   crashes on a datagram with an IPv6 extension header.
+
+   These corrections change the trajectories and the fingerprints of IGMP, MLD and
+   PIM simulations, and of IPv6 simulations with MLD.
+
+11. IPv4, IPv6, ICMP, ARP and UDP follow the RFCs more closely
+
+   A peer can no longer stop a simulation with one packet. An ICMP or ICMPv6
+   message of an unknown type is now discarded with a packetDropped signal, as RFC
+   1122 section 3.2.2 and RFC 4443 section 2.4(b) require; before, it threw
+   "Unknown ICMP type". Icmpv6 drops an error report about a protocol that nothing
+   on the node registered, as Icmp does for IPv4; before, the MessageDispatcher
+   stopped the run. Arp discards a packet with an operation that the model does not
+   implement, or with a hardware or protocol space other than Ethernet and IPv4,
+   with a packetDropped signal, as RFC 826 states; the two RARP operations still
+   throw, because INET does not implement RARP.
+
+   Icmp and Icmpv6 no longer report an error about a datagram that arrived in a
+   link-layer broadcast or multicast frame, for example a datagram with a unicast
+   address for a closed port, as RFC 1122 section 3.2.2 and RFC 4443 section 2.4(e)
+   require. They read the MacAddressInd tag of the frame for this. Such simulations
+   send fewer ICMP messages.
+
+   Ipv4 now drops each datagram whose header checksum is wrong, as RFC 1122 section
+   3.2.1.2 requires; before, it dropped it only when the header was also incorrect.
+   The IPv4 reassembly key has the protocol, as RFC 791 states, so fragments of two
+   datagrams with the same identification but with different protocols no longer
+   reassemble into one datagram.
+
+   IPv6 fills in three length fields that it left wrong. A Packet Too Big message
+   carries the MTU of the outgoing interface, as RFC 4443 section 3.2 requires;
+   before, it carried 0. Icmpv6::sendErrorMessage() therefore takes the MTU, which
+   changes the C++ code of its callers outside INET. Each fragment of a fragmented
+   datagram carries its own Payload Length; before, it carried that of the whole
+   datagram. Reassembly writes the Payload Length of the reassembled datagram, as
+   RFC 8200 section 3 requires; before, a reassembled datagram was cut silently to
+   the length of its first fragment, or the run stopped, and an atomic fragment
+   also stopped the run.
+
+   When an interface goes down or loses its carrier, Ipv6RoutingTable now keeps the
+   static (MANUAL) and the own advertised prefix (OWN_ADV_PREFIX) routes of the
+   interface aside, and adds them again when the interface is up with a carrier.
+   The other routes of the interface are deleted as before. Before, it deleted them
+   all for good, so after a link failure a router had no route to the network of
+   that link, and no link-local route on that interface.
+
+   PacketDropReason has the new value PACKET_TOO_BIG, with the result filter
+   packetDropReasonIsPacketTooBig, for a datagram that is larger than the MTU of
+   the next link and may not be fragmented. Ipv4 and Mpls report it for a datagram
+   with the Don't Fragment flag; before, they reported OTHER_PACKET_DROP. Ipv4
+   records the new statistic packetDropPacketTooBig, and its packetDropUndefined no
+   longer counts these drops, for example in examples/inet/tcp_pmtud and
+   examples/quic/dplpmtud. A PacketDropVisualizer label that shows the reason now
+   shows 16 or PACKET_TOO_BIG.
+
+   The Udp module emitted packetReceivedFromLower twice for each received datagram.
+   It now emits the signal once, as the other protocol modules do. No statistic
+   changes, but a listener of the signal now gets the correct count.
+
+   The corrections that discard a packet instead of stopping the run move no
+   baseline, because a run that reached the old code stopped. The other corrections
+   change the packets on the wire, the trajectories and the fingerprints of the
+   affected simulations: for example, simulations with bit errors in IPv4 headers
+   drop more datagrams, and IPv6 simulations whose links go down and come back can
+   change.
+
+12. IEEE 802.1ad: S-tags and C-tags together, port-based VLAN policy, and the
+    PCP of the tag inserters
+
+   A node can now carry an S-tag (IEEE 802.1ad) and a C-tag at the same time, so it
+   can insert or remove both tags, as a provider edge bridge does. The request and
+   indication tags of the C-tag therefore have new names, and the S-tag has tags of
+   its own (SVlanReq, SPcpReq, SDropEligibleReq and their indications). There are
+   no aliases: code that uses these tags, and a classifierClass parameter that
+   names an old classifier function, must use the new names:
+
+     VlanReq, VlanInd                    -> CVlanReq, CVlanInd
+     PcpReq, PcpInd                      -> CPcpReq, CPcpInd
+     DropEligibleReq, DropEligibleInd    -> CDropEligibleReq, CDropEligibleInd
+     inet::PacketVlanReqClassifier       -> inet::PacketCVlanReqClassifier
+     inet::PacketVlanIndClassifier       -> inet::PacketCVlanIndClassifier
+
+   The modules that use the VLAN tags, for example the VLAN policy modules, the
+   relays, the PCP classifiers, the stream coders and the packet taggers, have the
+   new parameter vlanTagType, "c" by default, and the layers pass it to their
+   submodules. So one line makes a node an S-VLAN bridge: *.switch.**.vlanTagType =
+   "s". An S-VLAN node must set it on all of these modules: a node that sets it
+   only on the 802.1Q layer, which was enough before, runs without VLAN separation
+   or stops with an error that does not name the cause. The protocol parameter of
+   VlanReqMapper is replaced by vlanTagType; delete the lines that set it.
+
+   An 802.1Q tag inserter now takes the PCP of its tag from a PCP request of its
+   tag type, from the user priority request (mapUserPriorityReqToPcpReq), or from
+   defaultPcp, and it indicates that PCP as the user priority of the frame
+   (mapPcpIndToUserPriorityInd). It leaves the user priority request on the packet
+   for the layers below, as IEEE Std 802.1Q-2018 6.9.2 requires, unless
+   removeUserPriorityReq is true. Before, defaultPcp overrode an explicit user
+   priority request. A value outside [0, 7] is an error now. The
+   defaultUserPriority parameter is removed:
+
+     **.qTagHeaderInserter.defaultUserPriority = 5
+         -> **.qTagHeaderInserter.defaultPcp = 5
+
+   The lookup and update methods of IMacForwardingTable, MacForwardingTable and
+   MrpMacForwardingTable no longer have a default VLAN ID of 0. Code outside INET
+   that calls them without a VLAN ID does not compile: give the VLAN of the frame,
+   or 0 if the caller does not know VLANs.
+
+   The new VLAN policy Ieee8021adPolicy, for the vlanPolicy submodule of
+   BridgingLayer, configures each port of a bridge by its IEEE 802.1Q port type
+   ("access", "trunk", "cnp" or "pnp") and its VLAN ids, in place of the four maps
+   for each port of VlanPolicyLayer, and it follows the rules of the standard for
+   these ports:
+
+     *.switch.bridging.vlanPolicy.typename = "Ieee8021adPolicy"
+     *.switch.bridging.vlanPolicy.ports = {"eth0": {"type": "access", "vid": 10}, \
+         "eth1": {"type": "trunk", "vids": [10, 20]}}
+
+   VlanPolicyLayer stays for VLAN id translation and other configurations, and its
+   new VlanIndMapper can put the untagged ports of one bridge into different VLANs.
+   The new example examples/ethernet/providerbridging and the new showcase
+   showcases/ethernet/sharedcore show provider bridging. See the migration guide.
+
+13. Ethernet: the CSMA/CD attempt limit, frames without an FCS, and EtherTypes
+    that INET does not know
+
+   The half-duplex Ethernet MAC modules EthernetCsmaMac and EthernetCsmaMacPhy made
+   a 17th transmission attempt before they dropped a frame whose attempts all
+   collided. IEEE 802.3 allows 16 (attemptLimit, clause 4.2.3.2.5), and both
+   modules now stop there. The backoff before each retransmission does not change.
+   This changes the results of half-duplex simulations in which a frame collides 16
+   times in a row.
+
+   EthernetCsmaMac records two new statistics. packetPendingDelay is the time from
+   the start of the first transmission attempt of a frame to the start of the
+   attempt that succeeds; EthernetPlca records a statistic of the same name, so the
+   medium access delay of a 10BASE-T1S link can be compared with and without PLCA.
+   packetDropRetryLimitReached counts the frames that the MAC drops after 16
+   colliding attempts, as the IEEE 802.11, IEEE 802.15.4 and CsmaCaMac MACs do.
+   Both statistics are in the results of each simulation with EthernetCsmaMac, also
+   with EthernetPlcaInterface.
+
+   The new protocol ethernetmacnofcs ("Ethernet MAC without FCS") is an Ethernet
+   MAC frame without an FCS at its end, for example a frame that a portal or a
+   tunnel carries without one. Before, such a frame could not be labeled correctly:
+   packet filters, the packet printer and PCAP recording failed on it, or they
+   dissected the payload 4 bytes short. A module that removes the FCS of a frame
+   changes the protocol in its PacketProtocolTag to ethernetmacnofcs, and a module
+   that adds an FCS changes it back to ethernetmac. Packet filter expressions reach
+   the fields of such a frame as ethernetmacnofcs.dest, or as
+   EthernetMacHeader.dest for both kinds of frame. PcapRecorder records such frames
+   with the link type LINKTYPE_ETHERNET, and its dumpProtocols parameter includes
+   the protocol by default.
+
+   An EthernetSwitch or a TsnSwitch on the modular EthernetLayer now forwards a
+   frame whose EtherType has no protocol in INET, as an IEEE 802.1D or 802.1Q
+   bridge does. Before, the MAC header checker of the switch, or the tag header
+   checker of its 802.1Q layer, dropped such a frame, even in promiscuous mode.
+   Such frames come from emulation, from PCAP replay, or from modules that make
+   their own MAC header. EthernetMacHeaderChecker and Ieee8021qTagEpdHeaderChecker
+   have the new parameter acceptUnknownEtherTypes, false by default, which
+   EthernetSwitch sets to true. The payload of such a frame has the protocol
+   Protocol::unknown, and its EtherType goes with it in an EtherTypeInd tag;
+   PacketDirectionReverser and the classic relays turn it into an EtherTypeReq,
+   from which the header inserters write the EtherType of the frame. A host still
+   drops such frames.
+
+   The packet inspector of Qtenv, the log and the other printouts show the
+   EtherType fields (typeOrLength of EthernetMacHeader, EthernetTypeOrLengthField
+   and Ieee8021qTagEpdHeader, and tpid of Ieee8021qTagTpidHeader) in hex with the
+   name of the protocol, for example 0x88a8 (IEEE 802.1Q S-TAG) instead of 34984.
+   In a frame with an S-tag and a C-tag, the header in front of each tag says which
+   tag follows. A typeOrLength value that is a length is shown as a decimal number,
+   for example 46 (length), and an EtherType of no INET protocol in hex only. The
+   values of the fields do not change, so packet filter expressions such as
+   ethernetmac.typeOrLength == 0x8100 do not change.
+
+14. Mobile IPv6 and Proxy Mobile IPv6 corrections
+
+   A first home registration of Mobile IPv6 now sends one Binding Update.
+   InitialBindackTimeoutFirstReg is 1.5 s, the value of RFC 6275; before, it was 1
+   s, the time of the Duplicate Address Detection of the home agent, so the Binding
+   Acknowledgement always came too late and each first registration sent a second
+   Binding Update. Mipv6 now also applies the first-registration timeout to home
+   registrations; before, that branch could not run. The fingerprints of
+   examples/ipv6/mipv6 and of the mipv6roaming example change.
+
+   MobilityHeaderSerializer writes and reads the Proxy Registration (P) flag of a
+   Binding Acknowledgement at 0x20, as RFC 5213 section 10 assigns it; before, it
+   used 0x40, the Mobile Router (R) flag of RFC 3963, so a received Binding
+   Acknowledgement with the R flag was read as a proxy one. A Mobile Access Gateway
+   now sends Handoff Indicator 4 (handoff state unknown) in its Proxy Binding
+   Updates, as RFC 5213 section 6.9.1.1 requires when it learns of an attachment
+   from the access link only; before, it sent 1. The Local Mobility Anchor does not
+   read the indicator, so simulations behave as before, but the bytes of these
+   messages change.
+
+   An IPv6 node that decapsulated an IPv6-in-IPv6 datagram crashed when a netfilter
+   PREROUTING hook dropped the inner datagram, because the datagram was deleted
+   twice. A Mobile IPv6 home agent drops a tunneled datagram from a source without
+   a binding, so such a home agent crashed at the first one. The datagram is now
+   dropped and the simulation continues.
+
+   In examples/ipv6/pmipv6, the mobile node is a plain host without mobility
+   software, as PMIPv6 intends, and the network parameters can be changed from the
+   ini file.
+
+15. IPsec: the AH and ESP packets of the RFCs, and more of RFC 4301
+
+   The first packet of an SA now carries the Sequence Number 1, as RFC 4302 and RFC
+   4303 state; before, it carried 0. The C++ method
+   SecurityAssociation::getAndIncSeqNum() is now incrementAndGetSeqNum(), and
+   returns the incremented value.
+
+   The AH header now has the layout of RFC 4302: its Payload Length holds the
+   length of the header in 32-bit words minus 2 (before, 0), and the ICV field ends
+   the header, before the payload (before, the ICV followed the payload). In IPv6
+   the ICV field has the padding that makes the header a multiple of 8 octets, so
+   an AH packet over IPv6 is 4 octets longer with a 16-octet ICV. The payload of AH
+   is no longer an EncryptedChunk, because AH does not encrypt, and the AH
+   dissector reads the new layout.
+
+   The padding of an ESP packet now holds the octets 1, 2, 3 and so on, as RFC 4303
+   section 2.4 states; before, every octet held the default 63 of a ByteCountChunk.
+
+   After AH or ESP processing, the receiver now checks that the packet matches the
+   selectors of the SA that protected it, and discards it if not (RFC 4301 section
+   5.2). Before, an SA accepted every packet with its SPI, so a sender could reach
+   any port of the receiver through one SA.
+
+   A packet that matches a PROTECT entry, and no SA of it, is now discarded (RFC
+   4301 section 5.1); before, it left the host in clear.
+
+   One policy can now protect a packet with ESP and AH together. The new Protection
+   element of a SecurityAssociation overrides the Protection of its SecurityPolicy,
+   so an ESP policy can hold an AH SA as well. The sender applies ESP first and AH
+   around it, whatever the order of the SAs, and the receiver processes the ESP
+   header that follows an AH header. Before, the documentation named a Protection
+   AH_ESP that the configuration refused.
+
+   An SA can now have a hard lifetime (RFC 4301 section 4.4.2.1): the new elements
+   HardLifetimeSeconds and HardLifetimeBytes of a SecurityAssociation or of its
+   SecurityPolicy. With no key management to replace it, an SA whose lifetime has
+   ended is not used any more, and its packets are discarded.
+
+   An SA can now have a set of DSCP values, the new DSCP element of a
+   SecurityAssociation (RFC 4301 section 4.4.2.1). Of the SAs of one policy, the
+   sender uses the first whose set holds the DSCP of the packet, so that classes of
+   traffic can have SAs of their own. Before, the first matching SA carried every
+   packet.
+
+   An outbound ESP SA can now send dummy packets (RFC 4303 section 2.6), with the
+   new DummyPacketInterval element of a SecurityAssociation: ESP packets with Next
+   Header 59 and an empty payload, to the peer of the last packet that the SA
+   protected. The receiver discards them without an error. For this, the IPsec
+   module has the new output gate ipOut, which the IPv4 and IPv6 network layers
+   connect to their dispatcher; its new input gate ipIn is not used.
+
+16. OSPFv3 forms its adjacencies, follows the interface state and elects the DR
+    as RFC 5340 states
+
+   OSPFv3 neighbors went from the Exchange state directly to Full when the link
+   state request list was not empty, because a condition was inverted. Topologies
+   with more neighbors and broadcast topologies with more areas, for example
+   examples/ospfv3/multiple_areas_FINAL and examples/ospfv3/v3_mesh, did not
+   converge: neighbors stayed in Loading and sent requests without end. Now an
+   adjacency goes from Exchange through Loading to Full, as RFC 5340 and RFC 2328
+   state. Link-LSAs of an update leave the request lists of the neighbors, the area
+   finds LSAs of each type, the request and retransmission lists match an LSA by
+   its type, link state id and advertising router, and Inter-Area-Prefix LSAs keep
+   their link state id.
+
+   OSPFv3 now follows the state of its interfaces. A carrier loss or an
+   administrative down ends the neighbors of the interface at once and removes the
+   routes through the link, and a carrier return or an administrative up starts the
+   interface again. Before, the interface stayed down for good and its routes did
+   not return.
+
+   A router that joins a segment with an established DR no longer waits for the
+   full wait timer, because received Hellos give the BackupSeen event. A Database
+   Exchange that lost its synchronization starts again with BadLSReq (RFC 2328
+   section 13). The DR is elected again at once when its adjacency ends from
+   inactivity. Some defects of the state machines are corrected too.
+
+   All fingerprints of OSPFv3 simulations change, and the trajectories of each
+   OSPFv3 simulation change.
+
+17. RIP and RIPng corrections
+
+   A RIPng message now carries the version 1 of RFC 2080; before, every RIPng
+   message carried the version 2 of RIP.
+
+   A RIPng answer to a request now leaves on the interface that the request came
+   from, from the link-local address of that interface (RFC 2080 section 2.5).
+   Before, an answer to the link-local address of a requester left on the first
+   interface of the router, and was lost; so trajectories of RIPng simulations with
+   requests change.
+
+   When a static or default route that RIP imported returns to the routing table,
+   for example when the carrier of its interface returns, RIP now takes it back and
+   advertises it again with the metric 1. Before, RIP kept the route at the metric
+   16. Because the IPv6 routes of the configuration now return with the carrier, a
+   RIPng router also advertises the network of a link again after the link returns.
+
+   A learned route now expires 180 seconds (routeExpiryTime) after its last update,
+   when a timer of its own fires. Before, the router looked at the age of its
+   routes only when it sent an update, so it noticed an expiry up to one update
+   interval late. Trajectories of RIP simulations in which a route expires change.
+
+   A router now removes a network of its own that it lost (an interface, static or
+   default route) 120 seconds (routePurgeTime) after the loss. Before, it kept the
+   network at the metric 16 and advertised it in every update without end. When the
+   route of such a network returns after the removal, RIP imports it again and
+   triggers an update. Trajectories of RIP simulations in which a link of a router
+   goes down for more than 120 seconds change.
+
+   The garbage collection of an invalid route now runs 120 seconds from the
+   invalidation of the route, and nothing restarts it (RFC 2453 section 3.9.2).
+   Before, a learned route was purged 300 seconds after its last update, so a
+   repeated withdrawal from its next hop kept it without end, and a single
+   withdrawal kept it for 300 seconds. Before, the router also invalidated an
+   expired route again at each update, and each time triggered an update, so it
+   sent a triggered update every 1 to 5 seconds until the purge.
+
+   The RIP header follows RFC 2453: its bytes 3 and 4 are a field that must be
+   zero, not the number of entries, and the receiver takes the number of entries
+   from the length of the datagram. RipPacket has the new fields version (2 by
+   default, kept as it is, so that a RIPv1 frame can be represented) and unused1.
+   The packet data fingerprints (~tND) of the RIP examples and tutorials change.
+
+18. MPLS: Ethernet links, the reserved labels, fragmentation and the TTL of RFC
+    3032
+
+   An MPLS router with an Ethernet interface no longer stops the simulation at the
+   first ARP packet: a packet of another protocol than MPLS and IPv4 goes to the
+   network layer. A labeled packet goes through the Ethernet encapsulation with the
+   EtherType 0x8847. A LIB entry holds no next hop, so the frame goes to the
+   broadcast address of the link.
+
+   An LSR now pops the label 0 (IPv4 Explicit NULL) at the bottom of the stack,
+   also without a binding, and forwards the datagram by its IPv4 header, and it
+   pops the stack where a swap would give the label 3 (Implicit NULL), as RFC 3032
+   section 2.1 states. The LIB accepts these values as outgoing labels; before, a
+   debug build refused the label 0, and the label 3 went onto the wire. The LIB
+   allocates labels from 16, after the reserved values; before, RSVP-TE and LDP got
+   labels from 1.
+
+   An LSR compares the length of a labeled packet with the MTU of the outgoing
+   interface, as RFC 3032 section 3 states. It fragments an IPv4 datagram with the
+   DF bit clear, and each fragment carries the label stack. For a datagram with the
+   DF bit set, it sends an ICMP Destination Unreachable message whose Next-Hop MTU
+   is the MTU minus the label stack. The new Mpls parameter icmpModule names the
+   ICMP module, by default the one of the IPv4 layer of the node.
+
+   The TTL follows RFC 3032 section 2.4 and the Uniform Model of RFC 3443. A pushed
+   label stack entry copies the TTL of the entry below it, or of the IPv4 header;
+   before, the TTL of each entry was 0. Each LSR decrements the TTL. The IPv4 TTL
+   counts the LSRs too: the ingress decrements it before it labels a datagram, and
+   gives a datagram with TTL 1 to IPv4, which reports it; before, a datagram left
+   an LSP with the TTL that it had at the ingress. A pop that empties the stack
+   writes the TTL into the IPv4 header, and an LSR discards a labeled packet whose
+   outgoing TTL is zero, with a packetDropped signal.
+
+   The peers parameter of RsvpTe and MplsRouterBase is now "auto" by default, and
+   MplsRouterBase gives its value to LinkStateRouting: the peers are the directly
+   connected neighbours that run RSVP-TE (or link-state routing), found in the TED.
+   A list of interface names works as before. A simulation that leaves peers unset
+   sent no RSVP-TE hellos before, and it sends them to each neighbour now; for
+   example, the LSP of examples/mpls/net37 is now signaled.
+
+   These corrections change the trajectories and the fingerprints of MPLS
+   simulations.
+
+19. DHCP checks the granted address, and follows RFC 2131 more closely
+
+   A DHCP client now checks that the address that it was granted is not in use, as
+   RFC 2131 section 4.4.1 asks, with an ARP Probe of RFC 5227 section 2.1.1. It
+   sends the probe after REQUESTING or REBOOTING on a link that uses ARP, and it
+   waits probeWait (1s by default; 0s turns the check off). It takes the address
+   only if nobody answers. If somebody answers, it sends a DHCPDECLINE and starts
+   again. DhcpServer marks a declined address unavailable, as RFC 2131 section
+   4.3.3 requires; before, the server offered the same address again for the whole
+   run.
+
+   DhcpClient has the new parameters arpModule and probeWait, and Arp has the new
+   signal arpAddressConflictDetected. IArp has the new pure virtual method
+   sendArpProbe(), so an IArp implementation outside INET must override it;
+   GlobalArp overrides it with an empty body. Arp now also accepts a probe from a
+   neighbour: before, a probe, which has an all-zero sender protocol address,
+   stopped the run with "wrong ARP packet: source IPv4 address is empty". See the
+   migration guide.
+
+   The client and the server also correct seven defects. The client keeps the
+   transaction identifier of the exchange in its DHCPREQUEST, and it repeats a
+   DHCPREQUEST with the randomized exponential backoff of RFC 2131 section 4.1 (4
+   seconds that double up to 64) in the initial exchange; before, it waited a
+   constant 60 seconds and did not repeat a request. The server copies the giaddr
+   of the DHCPDISCOVER into its DHCPOFFER, writes no leased address into the ciaddr
+   of a DHCPACK, copies the flags of the message that it answers, sends no domain
+   name server option of 0.0.0.0, and answers a DHCPREQUEST for an address of a
+   foreign subnet with a DHCPNAK. A DHCPDECLINE carries the server identifier,
+   which RFC 2131 table 5 requires.
+
+   Each DHCP client now waits probeWait between the acknowledgement and the use of
+   the address, so the traffic of the client starts one probeWait later; the lease
+   timers T1 and T2 do not move. DHCP exchanges take different times and put
+   different bytes on the wire, so the trajectories and the fingerprints of
+   simulations that use DHCP change.
+
+20. QUIC closes a connection on an unknown frame type, pads the Initial datagram
+    of a server, and reads complete STREAM payloads
+
+   A frame of a type that the model does not know threw a cRuntimeError, so a peer
+   could stop a run with one frame. RFC 9000 section 12.4 makes it a connection
+   error of type FRAME_ENCODING_ERROR, and the model now sends CONNECTION_CLOSE
+   with that code. The frame and packet loops stop when a connection error occurs.
+   A server now expands a datagram that carries an ack-eliciting Initial packet to
+   at least 1200 octets, as RFC 9000 section 14.1 requires; the client always did
+   this. The results of the QUIC examples and showcases change.
+
+   The QUIC receiver consumed only the first chunk of a STREAM payload and read the
+   next chunk as a frame header, which stopped the run with a conversion error. It
+   now consumes the declared byte count. The receive callbacks of quicapp now
+   account for the complete payload, so the bytesReceived statistic of the
+   applications that receive composite payloads changes.
+
+   A QUIC statistic has one vector in the result file. Before, a connection that
+   completed its path MTU search more than once wrote two vectors of the same name
+   for each of the three statistics pmtuValidator..., for example in
+   examples/quic/dplpmtud.
+
+   The STREAM payload fix was contributed by Miguel González-López.
+
+21. The request of the generic TCP applications is a region tag
+
+   GenericAppMsg is removed. TcpBasicClientApp, TelnetApp, TcpGenericServerApp and
+   TcpGenericServerThread now send an opaque payload of the requested length, and
+   they attach the request to it as the region tag GenericAppMsgReq, with the
+   fields requestLength, expectedReplyLength, replyDelay and serverClose. Before,
+   the request was a serialized chunk of 17 bytes at the start of the data.
+
+   A request can therefore be shorter than 17 bytes, for example a TelnetApp
+   keystroke of 1 byte. The false header bytes are no longer on the wire, so the
+   packet data fingerprints (~tND) of these applications change. A transport that
+   does not carry region tags, for example an emulated network interface, also does
+   not carry the request, and TcpGenericServerApp then stops with an error.
+
+   This change requires the modification of C++ code that creates or reads
+   GenericAppMsg: use the GenericAppMsgReq tag instead. GenericAppMsgSerializer is
+   removed.
+
+   TcpLwip now supports the node lifecycle. A shutdown, a crash or a restart
+   deletes its connections and creates the lwIP stack again; before, each of these
+   operations stopped the simulation. TcpLwip also carries region tags, for example
+   the creation time tag of the end-to-end delay statistics and GenericAppMsgReq,
+   between two simulated endpoints. Emulation still loses them.
+
+   The sendScript of TcpSessionApp accepts the new keyword eor, which ends a record
+   (MSG_EOR). The new parameter packetData fills the sent data with one byte value
+   in the "bytecount" and "bytestream" modes.
+
+22. The RTP modules for payload type 10 and sample-based audio are removed
+
+   The NED types RTPAVProfilePayload10Sender, RTPAVProfilePayload10Receiver,
+   RTPAVProfileSampleBasedAudioSender and RTPAVProfileSampleBasedAudioReceiver are
+   removed. They never compiled, and RtpProfile could not find them, so a session
+   with payload type 10 never worked. A NED file that names one of them now fails
+   at load. The examples use payload type 32.
+
+23. Radio and radio medium: concurrent signals, the path loss of a reception,
+    and the SNIR of an interval
+
+   Radio can now transmit any number of signals at the same time, and attempt any
+   number of receptions at the same time, as a technology with concurrent
+   transmissions for each user needs (for example a cellular base station). The new
+   Radio parameters allowConcurrentTransmissions and allowConcurrentReceptions,
+   false by default, turn this on. The receivers of INET attempt one reception at a
+   time, so the receptions switch matters only with a receiver that attempts more.
+   IRadio has the new methods getTransmissionsInProgress() and
+   getReceptionsInProgress(), which ReceiverBase and the canvas visualizers use;
+   for Radio, NoiseSource and ShortcutRadio, they hold at most one element.
+   getTransmissionInProgress(), getReceptionInProgress(),
+   getTransmittedSignalPart() and getReceivedSignalPart() answer as before while at
+   most one signal is in progress in their direction, and they throw an error while
+   several are; so StateBasedEpEnergyConsumer and StateBasedCcEnergyConsumer cannot
+   be used with a radio that has several signals in progress.
+
+   A path loss now computes the loss of one reception and knows its receiver.
+   IPathLoss::computePathLoss(transmission, arrival) is replaced by
+   computeReceptionPathLoss(receiverRadio, transmission, arrival), which returns an
+   IReceptionPathLoss that gives the loss factor at any frequency.
+   ScalarMediumAnalogModel evaluates it at the center frequency, and
+   DimensionalMediumAnalogModel across the band. With the receiver, a path loss can
+   keep state for each link, for example a shadowing that is correlated over
+   distance. The form that takes only a distance, computePathLoss(propagationSpeed,
+   frequency, distance), is renamed to computeDistancePathLoss(); it can be NaN
+   when the distance alone does not give the loss (TwoRayInterference). The
+   PathLossBase default of the new method evaluates it, so the results of models
+   that implement only that form do not change. TwoRayGroundReflection and
+   TwoRayInterference now use the geometry of the link under
+   DimensionalMediumAnalogModel too.
+
+   LogNormalShadowing has the new parameter correlationDistance. With the default
+   (NaN), each reception draws a new shadowing value. With a distance, the value is
+   kept for each pair of radios, the same in both directions, and drawn again only
+   when a radio has moved farther than that distance; the values of a radio are
+   dropped when the radio leaves the medium. Without a correlation distance,
+   LogNormalShadowing now draws one value for each reception also with
+   DimensionalMediumAnalogModel; before, the frequencies of one reception had
+   independent values. With ScalarMediumAnalogModel, or with the default
+   attenuation at the center frequency, nothing changes.
+
+   ISnir has three new pure virtual functions, getMin(), getMax() and getMean() of
+   a time interval, so a model of a part of the signal can use the SNIR of that
+   part. ScalarSnir, DimensionalSnir and UnitDiskSnir implement them, and the
+   values for the whole reception do not change. SnirReceiverBase has a new
+   overload of computeIsReceptionSuccessful() for a time interval, and the function
+   without the interval calls it with the limits of the reception. IRadioMedium has
+   computeInterference(receiver, listening), formerly a protected member of
+   RadioMedium, so a radio can compute a hypothetical SNIR from the public API. The
+   result is not cached, and the receptions that the medium did not compute yet are
+   computed at the call, with their random numbers. RadioMedium has the new
+   parameter transmissionPurgeMode: "timer", the default, removes old transmissions
+   with a self-message as before, and "onTransmission" removes them when a new
+   transmission is added, so the medium schedules no events of its own, and its
+   bookkeeping does not change fingerprints. The interference is the same in both
+   modes.
+
+   This change requires the modification of C++ code that implements or calls
+   computePathLoss(), constructs FrequencyDependentAttenuationFunction objects (the
+   reception path loss is now its second argument), implements IRadio, ISnir or
+   IRadioMedium without the INET base classes, or derives from Radio and uses its
+   timers: receptionTimer and transmissionTimer are now the vectors
+   attemptedReceptionTimers and transmissionTimers, continueTransmission(),
+   endTransmission() and abortTransmission() take the transmission timer, and
+   abandonAttemptedReceptions() replaces a reset of receptionTimer. A subclass that
+   calls or overrides RadioMedium::removeNonInterferingTransmissions() must call
+   scheduleRemoveNonInterferingTransmissionsTimer() itself. See the migration guide
+   for the SNIR.
+
+24. Queueing: a query does not change the state of a module, and a sink can pull
+    the packet that it accepts
+
+   IPassivePacketSource has the new methods canPullPacket(gate, filter) and
+   pullPacket(gate, filter). The filter, an IPacketFilterFunction, is the
+   acceptance condition of the sink, and the source answers as if it held only the
+   packets that the filter matches. This is the pull form of canPushPacket(packet,
+   gate): a sink can now take a packet behind a packet that it cannot accept.
+   PassivePacketSource, EmptyPacketSource, PacketQueue (the first matching packet
+   in queue order), PriorityScheduler, WrrScheduler (a filtered pull spends its
+   credit as a normal pull does) and the compound queues support the filter, and
+   IPacketQueue has the new method dequeuePacket(filter). CPacketFilterFunction
+   accepts a callable with captured values, so a consumer can give its current
+   condition; function pointers stay valid. The base classes throw an error for a
+   filtered call that a module cannot answer. Simulation results do not change.
+
+   A query, for example canPushPacket() or canPullPacket(), no longer changes the
+   state of a module. PacketClassifierBase::classifyPacket() and
+   PacketSchedulerBase::schedulePacket() are const functions, because the base
+   classes call them from queries and again from the operation that moves the
+   packet. The base classes call the new functions handlePacketClassified(),
+   handlePacketScheduled() and handlePacketFiltered() one time for each packet and
+   for each packet stream, and a module that keeps state changes it there.
+   PacketFilterBase decides one time for each packet and keeps its verdict for a
+   whole packet stream. In pull mode, a filter drops the packets that do not match
+   in its own operations, not in canPullPacket(); this can change the time of a
+   drop, and ReceiveWithLifetime and EligibilityTimeFilter therefore no longer
+   support pull mode. canPullPacket() of a scheduler offers the packet of the input
+   that schedulePacket() selects, and canPullSomePacket() asks whether that input
+   has a packet, so a module that reads the offered packet before it pulls, such as
+   TokenBasedServer, pulls that packet. This changes WrrScheduler,
+   ContentBasedScheduler, LabelScheduler, PacketScheduler, MarkovScheduler and
+   PriorityScheduler with reverseOrder. The scheduler function of a PacketScheduler
+   must not change any state.
+
+   The results change where a module asked a query before it moved a packet.
+   RedDropper and StatisticalRateLimiter decide with a random number that they drew
+   in advance, and they draw one more number at initialization, so their
+   simulations give other results with the same statistical behavior.
+   TokenBucketClassifier, MultiTokenBucketClassifier and the color classifiers
+   based on them take the tokens of a packet one time, and WrrClassifier moves its
+   round only for a packet. OrdinalBasedDropper counts and StreamMerger records a
+   streamed packet one time. LabelScheduler skips an empty input instead of
+   crashing. DynamicClassifier creates a branch only for a packet; it refuses the
+   reverseOrder parameter, which created more branches than classes; it always
+   answers canPushSomePacket() with yes; and its new parameter
+   aggregatorSubmoduleName names the submodule that gets the branches, which can be
+   a pull scheduler. The default is "multiplexer", the submodule that it used
+   before, so existing models keep their behavior. A branch is initialized only
+   after it is connected to that submodule.
+
+   A RedDropper with useEcn = true now marks ECN-capable IPv6 packets with
+   Congestion Experienced, as it marked IPv4 packets; before, it dropped them. IPv4
+   traffic does not change. EcnMarker reads and writes the ECN field of the IPv6
+   Traffic Class too, and the EcnMarker module tags IPv6 packets. RedDropper
+   reports an early drop with the reason CONGESTION and a drop at the capacity with
+   QUEUE_OVERFLOW; before, the reason was OTHER_PACKET_DROP, so its
+   packetDropCongestion statistic was always 0. The dropped packets do not change,
+   but the packetDropCongestion results of RED queues, also in EthernetQosRedQueue
+   and AFxyQueue, are not zero now. CompoundPacketQueueBase now owns a packet that
+   a child queue removes before it reports the drop. A compound queue, for example
+   REDQueue or EthernetQosQueue, also counts the packets that arrive at its input
+   gate as messages; before, its queue length fell below zero and its incoming
+   packets read 0. Only the recorded statistics change.
+
+   This change requires the modification of C++ code that implements
+   IPassivePacketSource or IPacketQueue directly, or extends the classifier,
+   scheduler or filter base classes outside INET. See the migration guide.
+
+   The captured values of packet filters and the ownership fix of the compound
+   queues were contributed by Miguel González-López.
+
+25. Protocol elements: new elements, a Forwarding with routes, and many repairs
+
+   The protocol element library has new elements: SendFromL3Address and
+   ReceiveFromL3Address, SendFromPort and ReceiveFromPort, SendFromMacAddress and
+   ReceiveFromMacAddress, which put the source into a header and into an indication
+   tag; NextHopMacResolver, with a static table of neighbors; SendWithLifetime and
+   ReceiveWithLifetime, which drop packets older than maxLifetime;
+   ExponentialBackoff; and SimplifiedRadioMedium, with ranges and a packet loss
+   probability. Resending stamps the new TransmissionAttemptReq tag with its retry
+   counter. The new example examples/protocolelement/reliablemesh builds a reliable
+   multi-hop wireless transfer only from protocol elements.
+
+   Forwarding no longer has a fixed next-hop table. Its new parameters address,
+   routes ("destination nextHop [interface]" entries, separated by ";") and
+   interfaceTableModule give the routes, and it requests the next hop and the
+   interface with NextHopAddressReq and InterfaceReq. It no longer makes a
+   destination MAC address from the next-hop address, and it drops a packet without
+   a route with NO_ROUTE_FOUND; before, it delivered such a packet locally. A chain
+   that used the old behavior needs NextHopMacResolver.
+
+   Many elements could not run before. Thirteen elements, for example
+   SendWithAcknowledge, ReceiveWithProtocol and SendToMacAddress, could not be
+   created ("Unknown parameter backpressure"). Some also had defects:
+   ReceiveWithHopLimit removed its header twice, SendWithHopLimit added it twice,
+   ReceiveWithProtocol consumed each packet, SendWithAcknowledge sent the data
+   twice and took acknowledgements for timeouts, and SendToMacAddress called itself
+   without end. These elements now work.
+
+   The canPushPacket() method of Resending tested its packet argument instead of
+   the packet that the module holds, so it refused each packet that a producer
+   asked about. An active producer that asks before it pushes, for example a
+   PacketServer after a queue, therefore never passed a packet to Resending.
+   Resending now accepts a packet whenever it holds none. The client of the steps
+   Network6 and Network7 of tutorials/protocol now sends its packet.
+
+   PacketReceiverBase, the base of PacketReceiver, DestreamingReceiver and
+   StreamThroughReceiver, wrote the bit error flag of the received signal over the
+   flag of the packet. A packet with its own bit error, in a signal without one,
+   thus lost its bit error. Now the signal can only add a bit error to the packet;
+   for example, the FCS checker of LayeredEthernetInterface discards such a frame.
+
+26. A network interface that is deleted during the run leaves the interface
+    tables and the dispatchers
+
+   A network interface module that was deleted other than through
+   InterfaceTable::deleteInterface(), for example with the delete-module command of
+   ScenarioManager, stayed in the interface table as a dangling pointer, and the
+   next lookup used the deleted object: a switch whose port was deleted crashed at
+   the next frame. MessageDispatcher also kept the gate of the interface, so a
+   packet for the interface went to a gate that was no longer connected. Now
+   NetworkInterface::preDelete() calls the new pure virtual method
+   IInterfaceTable::removeInterface(), and it unregisters the interface from the
+   dispatchers. A packet for a deleted interface fails with "Unknown network
+   interface". MacForwardingTable now also removes the entries of a deleted
+   interface; before, they stayed until they aged out, and static entries stayed
+   forever.
+
+   The modules that listen to the interface signals of a node, for example the node
+   configurators, the routing tables, IGMP, MLD, RIP, OSPF, EIGRP, PIM, MRP and
+   DhcpClient, now ignore the interfaces of other interface tables in the node.
+   Interface ids of different tables can be equal, so before, the deletion of an
+   interface of a nested table could remove the state of an interface of the node.
+
+   InterfaceTable no longer stops the simulation with "getIndex(): Gate is not
+   member of a gate vector" when an interface is connected to scalar ifIn and ifOut
+   gates. A scalar gate counts as index -1 in the check that the two gates have the
+   same index, so two scalar gates pass, and a scalar gate with an element of a
+   gate vector, for example ifIn with ifOut[0], fails with a gate index mismatch
+   error.
+
+   This change requires the modification of C++ code that implements
+   IInterfaceTable outside INET. IInterfaceRegistrationListener has the new method
+   handleUnregisterInterface() with an empty default body, so other listeners
+   compile as before.
+
+27. PCAP and PCAPng: Radiotap records, the PCAPng block API, and correct records
+
+   A PcapRecorder with the helper
+   inet::physicallayer::Ieee80211RadiotapPcapRecorderHelper writes IEEE 802.11
+   frames as Radiotap records (link type 127), the format of Linux monitor mode.
+   Wireshark then shows the data rate or the HT or VHT MCS, the channel frequency,
+   the transmit power of a sent frame, and the signal power, the noise and the
+   start time of a received frame. A frame that the receiver could not decode has
+   the "bad FCS" flag. The noise is the signal power divided by the minimum SNIR,
+   so it includes the interference. Without the helper, the records stay plain
+   802.11 records (link type 105). The PCAP recording showcase has a Radiotap
+   configuration:
+
+     *.host1.pcapRecorder[0].helpers = "inet::physicallayer::Ieee80211RadiotapPcapRecorderHelper"
+
+   For this, PcapRecorder asks its helpers before its own table of link types, and
+   PcapRecorder::IHelper::tryConvertToLinkType() has the new last parameter
+   Direction direction. A helper outside INET must add the parameter. PcapRecorder
+   now also writes the copy of the frame that the receiver got, which the radio
+   gives with the receptionEnded signal, with its bit error and its tags; before,
+   it wrote the packet of the transmitter, so a frame that the receiver could not
+   decode looked good in the file, and dumpBadFrames = false did not remove it.
+
+   PcapngWriter has public functions for the blocks of the format,
+   writeSectionHeaderBlock(), writeInterfaceDescriptionBlock() and
+   writeEnhancedPacketBlock(), with the typed options PcapngSectionOptions,
+   PcapngInterfaceOptions and PcapngPacketOptions, and addOption() for any other
+   option. A caller can mix these functions with writePacket() in one file, and a
+   packet with an undefined direction gets no epb_flags option instead of an error.
+   It sets the CRC error flag of each packet with a bit error, for each link type,
+   so Wireshark shows "CRC error"; PcapRecorder keeps such frames when
+   dumpBadFrames is true, which is the default. It truncates records at a finite
+   snaplen limit but keeps their original lengths; before, it wrote complete
+   records. Set a large limit, or zero, which is unlimited, if your tools need
+   complete records. Each link type of an interface now has its own interface
+   description, so a reader no longer decodes a packet with the link type of
+   another packet. A packet without a network interface, for example from
+   PacketFlowPcapFileRecorder or PcapFilePacketConsumer, no longer crashes the
+   writer: it refers to an interface description without a name and addresses.
+
+   PcapReader, which PcapFilePacketProducer uses, now reads Radiotap captures, IEEE
+   802.15.4 captures (link types 195 and 230) and captures of bare IP packets (link
+   types 101, 228 and 229). The new tag FcsInd tells whether the frame has an FCS.
+   The reader no longer depends on uninitialized memory for the link type, and a
+   short read at the end of a file no longer throws.
+
+   See the migration guide for the helper direction and the capture limits.
+
+   The Radiotap capture and the PCAPng corrections are based on pull request #1130
+   of Miguel González-López.
+
+28. An option for the formatting of the log, and shorter packet descriptions
+
+   The new per-run configuration option inet-log-formatting selects whether the log
+   output of INET and the printed objects contain ANSI escape sequences for bold,
+   faint and colored text. The values are true, false and auto (write them without
+   quotes), and the default is auto. With auto, the sequences appear in graphical
+   user interfaces, and elsewhere only when the standard output is a terminal and
+   cmdenv-redirect-output is off. Before, the sequences were always on. The columns
+   of PacketPrinter obey the option too.
+
+   So the Cmdenv output that goes to a file or to a pipe is now plain text. A
+   script that needs the escape sequences in such output must set
+   inet-log-formatting = true. Fingerprints do not change.
+
+   Packet::str() now describes the data of the packet: its length, the short class
+   names of at most five chunks, and the popped lengths, for example "100 B:
+   ApplicationPacket  (19 B header popped from 119 B packet)". Before, it gave
+   "(100 B) (inet::SequenceChunk) length = 119 B". A log line that prints a packet
+   with EV << packet therefore changes. The Qtenv inspectors of Packet and Chunk
+   have new labels and groups, and a SequenceChunk opens in the children mode. The
+   field names do not change, so packet filter expressions work as before.
+
+29. The tests and the Python tools of INET run with opp_repl
+
+   The Python package in python/inet no longer has its own copy of the simulation
+   and test framework of opp_repl, and bin/ no longer has the tools that used it.
+   Use the commands of opp_repl, as the GitHub workflows do. Install opp_repl with
+   pip install "opp_repl @ git+https://github.com/omnetpp/opp_repl.git" (the GitHub
+   workflows use its branch github_ci). Each tool has an opp_repl command that
+   takes its place directly, so there are no aliases:
+
+     inet_run_<kind>_tests            -> opp_run_<kind>_tests, for all, chart,
+                                         feature, module, packet, protocol,
+                                         queueing, release, sanitizer, smoke,
+                                         speed, statistical, unit and validation
+     inet_run_simulations             -> opp_run_simulations
+     inet_build_project               -> opp_build_project
+     inet_python_repl                 -> opp_repl
+     inet_run_self_tests              -> opp_repl_self_test
+     inet_diffcharts                  -> opp_diff_charts
+     inet_run_fingerprint_tests       -> opp_run_fingerprint_tests
+     inet_update_correct_fingerprints -> opp_update_fingerprint_test_results
+
+   The new project description inet.opp at the root of the repository tells the
+   opp_repl commands how to build and test INET, and the commands find it by
+   themselves. It also names the repositories of the statistical baselines
+   (inet-framework/statistics) and of the chart baselines (inet-framework/media).
+   opp_checkout_test_baselines checks out the baselines that belong to the current
+   commit into the folders statistics and media. A commit that changes a result
+   names its baseline commit in a trailer of its message, Statistical-Baseline or
+   Chart-Baseline.
+
+   The fingerprint baseline is now only tests/fingerprint/store.json, and
+   opp_run_fingerprint_tests checks it. The CSV files tests/fingerprint/*.csv, the
+   fingerprinttest script with bin/inet_fingerprinttest, and the smoke test script
+   with bin/inet_smoketest are removed. The store took over the CSV fingerprints,
+   with fewer runs for some long examples, and it also has the run-0 fingerprints
+   of the ingredients tplx, ~tNl and ~tND of each concrete configuration that runs
+   without user input. The CI checks these three ingredients, as before:
+
+     ./fingerprinttest -m <regex>
+         -> opp_run_fingerprint_tests -f <regex>
+     ./fingerprinttest -f tplx
+         -> opp_run_fingerprint_tests --ingredients tplx
+     ./fingerprinttest -a <opp_run arguments>
+         -> opp_run_fingerprint_tests --append-args <opp_run arguments>
+     ./fingerprinttest -n 4 -i 0
+         -> opp_run_fingerprint_tests --split-count 4 --split-index 0
+     mv examples.csv.UPDATED examples.csv
+         -> opp_update_fingerprint_test_results -f <regex>
+
+   The new bin/inet_run_serializer_tests runs opp_run_opp_tests in
+   tests/serializer. The Python package keeps inet.scave, which the chart scripts
+   import, inet.test.validation, which opp_run_validation_tests calls, and
+   inet.test.core4inet, the reference delays of Core4INET. A Python program that
+   imported inet.common, inet.simulation, inet.project or another test module
+   imports from opp_repl now. inet.documentation and python/requirements.txt are
+   removed too: doc/src/build builds the documentation, and doc/src/build --serve
+   also serves it at http://localhost:8000/. See the migration guide.
+
+30. Simulation results that change, and why
+
+   Many corrections of this release change simulation trajectories on purpose. This
+   entry lists the models whose results change, so that a user whose numbers differ
+   after the upgrade can find the reason. The entries above give the details. The
+   fingerprint and statistical baselines of INET record each of these changes.
+
+   TCP: each simulation with TCP changes. The defaults of Tcp follow the RFCs
+   (SACK, timestamps, window scaling, delayed ACKs, Limited Transmit, the
+   advertised window, the MSS of the address family, the initial window, the
+   initial RTO, RACK-TLP, PRR, PSH, path MTU discovery, and the growth of cwnd only
+   while the sender uses it), and many repairs also reach the algorithms of INET
+   4.7, for example TcpVegas, TcpWestwood, TcpNewReno, DcTcp, the SACK blocks and
+   the retransmission timer. TcpTahoe, TcpVegas, TcpWestwood and
+   TcpNoCongestionControl decline ECN, so an ECN router drops their data where it
+   marked it. LegacyTcp keeps the old defaults, but not the old defects. The
+   vectors cwnd and ssthresh have one more sample, the initial value, and an
+   infinite ssthresh is inf. The vector unacked has more samples in a SACK
+   recovery.
+
+   IEEE 802.11: each simulation with IEEE 802.11 can change. The frames on the wire
+   follow the standard; HCF follows the rules of IEEE 802.11-2024 for TXOP
+   protection, NAV, contention, recovery, Block Ack and the lifetime of QoS DATA;
+   HT and VHT frames with a short guard interval are shorter; the receive start
+   delay of legacy OFDM, which moves the timeouts of the responses, and the rates
+   of RTS, ACK and CTS follow the standard; an A-MSDU goes only to an HT peer; the
+   HT associations and the rate control per receiver change the selected rates. The
+   carrier of the "5 GHz" band moves by 2.5 MHz, which changes the SNIR a little
+   but no fingerprint of INET, and the ac configurations move to 5180 MHz. The new
+   default maxTransmissionDuration of Ieee80211RadioMedium (35 ms) moves the event
+   fingerprints (tplx) of 215 runs, but not their trajectories. The charts of the
+   QoS, fragmentation and aggregation showcases change for HCF; DCF does not
+   change. The duplicate-drop statistics of Block Ack configurations count more
+   retries.
+
+   IPv6, IGMP, MLD, Mobile IPv6 and PMIPv6: most IPv6 datagrams have the hop limit
+   64. Neighbor Discovery answers each Router Solicitation, sends the first Router
+   Advertisements in the first seconds, without an MTU option by default, accepts
+   advertisements without a prefix, and tests the addresses that the configurator
+   assigns. IGMP and MLD follow RFC 9776 and RFC 9777: their timers and state
+   machines, the source address and the Router Alert option of MLD messages, and
+   multicast forwarding by the source. The first home registration of Mobile IPv6
+   sends one Binding Update. ICMP and ICMPv6 send no errors about broadcast or
+   multicast frames. The IGMP, MLD, MIPv6, PMIPv6, OSPFv3, PIM and GPSR examples
+   change.
+
+   Routing: the RIP and RIPng timers follow RFC 2453 and RFC 2080, and the RIP
+   header layout follows RFC 2453. OSPFv3 forms its adjacencies and follows the
+   interface state. MPLS follows RFC 3032, and RSVP-TE finds its peers by default.
+
+   Ethernet, MRP, TSN and gPTP: half-duplex Ethernet drops a frame after 16
+   collisions. MRP frames carry the address of the bridge, so the election of an
+   automatic manager changes. gPTP sends its Follow_Up after the end of the Sync
+   transmission; the accuracy of the synchronization does not change. The wire
+   formats of MRP, CFM and LLC change only the packet data fingerprints (~tND).
+
+   Queueing: RedDropper and StatisticalRateLimiter draw their random numbers in
+   advance, and a filter in pull mode drops at other times, so the DiffServ, DCTCP,
+   NetPerfMeter, queueing tutorial and TSN policing results change with the same
+   statistical behavior. The statistics of a compound queue count the packets that
+   arrive as messages, for example in examples/inet/netperfmeter and tutorials/bgp.
+
+   Physical layer: DielectricObstacleLoss computes the loss of a plane wave, which
+   halves the dielectric loss in dB for the INET materials at microwave
+   frequencies. A protocol-element receiver keeps the bit error of a packet, which
+   changes the FRER showcase frerandcs. LMac drops a data frame that does not fit
+   in its slot, so the runs of showcases/wireless/sensornetwork with short slots
+   end normally.
+
+   QUIC, DHCP and ICMP: a QUIC server pads its Initial datagram to 1200 octets,
+   which changes each QUIC example and showcase. DHCP probes the granted address
+   and retransmits as RFC 2131 states.
+
+   Some baselines changed without a change of the model. The CI now runs on Ubuntu
+   26.04 with clang 21, which changed the last digits of the error-rate histograms
+   of 11 wireless tests and the gate schedule that z3 finds for
+   showcases/tsn/combiningfeatures/gsandcs. 35 configurations, for example 22 QUIC
+   examples and the steps of tutorials/protocol, have a real sim-time-limit now, so
+   their time averages change. New statistics and new drop reasons add results, but
+   they do not change the behavior. The lan80211 examples take a random number
+   stream of their own for the mobility of the hosts, and the shutdownrestart
+   example for each client application, so their paths and sessions change.
+
+Notable backward compatible changes are the following:
+
+1. Vector recovery for replicated streams (IEEE 802.1CB)
+
+   The new VectorStreamMerger is a merger for replicated streams with the vector
+   recovery algorithm of IEEE 802.1CB-2017 and the correction of the forward window
+   boundary of IEEE 802.1CBdb-2021. It keeps a history of sequence positions,
+   compares sequence numbers modulo 2^16, rejects duplicate and rogue packets, has
+   reset timeouts, can accept packets without a sequence number tag, and recovers
+   each member stream. Select it in place of StreamMerger with the typename of the
+   merger. StreamMerger and its defaults do not change.
+
+   The algorithm is also available alone as VectorSequenceRecovery, without packet
+   handling and timers: the caller gives the packets and schedules the timeouts.
+
+   The module needs complete frames, and it does not give latent error detection,
+   MRA or the standard management interfaces. Unit, module and protocol tests and a
+   showcase of failures and of sequence number wraparound come with it.
+
+   The vector recovery was contributed by Afshin Zanganeh.
+
+2. gPTP and TSN devices: all messages on the wire, the Follow_Up after the Sync,
+   and the streaming PHY
+
+   The gPTP serializer now writes and reads the Announce message and the
+   originTimestamp of a one-step Sync; before, it threw "unknown GptpMessageType"
+   and "GptpSync without twoStepFlag unimplemented". The reserved octets of
+   Pdelay_Req round-trip.
+
+   gPTP now sends the Follow_Up when the Sync is completely transmitted, not when
+   its transmission starts, and it takes the packets from the transmissionEnded
+   signals. So gPTP and cut-through switching can be on together; before, the run
+   stopped with "Returning an incomplete chunk is not allowed" (issue #1100). The
+   fingerprints of gPTP simulations change, but the accuracy of the synchronization
+   does not.
+
+   TsnSwitch uses EthernetStreamingPhyLayer when hasTimeSynchronization is true,
+   and EthernetStreamThroughPhyLayer when hasCutthroughSwitching is true. TsnDevice
+   uses EthernetStreamingPhyLayer when hasTimeSynchronization or
+   hasCutthroughSwitching is true, and TsnClock always uses it. A model no longer
+   sets the typename of the transmitter and the receiver for gPTP itself.
+
+3. The network configurators accept LANs that wires do not show
+
+   A new <lan> element of the Ipv4NetworkConfigurator and Ipv6NetworkConfigurator
+   configuration declares a LAN that the configurators cannot find by following
+   wires: interfaces joined by a path that is not a wire (for example a cellular
+   NIC whose frames reach a bridge through a tunnel), and the ports of a bridge
+   inside a node that routes on its other interfaces, when the bridge has an
+   interface table of its own. Its <interface> child elements select the members,
+   and their interfaceTableModule attribute names the interface table of a bridge's
+   ports. The members and the wired LANs behind them get one subnet, and routes as
+   on any LAN:
+
+     <lan id="sessions">
+       <interface hosts="ue[*]" names="cellular"/>
+       <interface hosts="upf" interfaceTableModule="ethBridge.interfaceTable"/>
+     </lan>
+
+4. Serializers and dissectors read back what they write
+
+   Many serializers now read back a captured packet byte for byte, so PCAP
+   recording, PCAP replay and emulation give correct packets. ICMPv6 Packet Too Big
+   and Parameter Problem messages serialize, and Parameter Problem has the field
+   pointer. IGMP has the RGMP Hello message. BGP keeps the UPDATE path attributes
+   of unmodeled types as BgpUpdatePathAttributesUnknown, and a wrong length no
+   longer hangs its deserializer. PIM serializes a Graft without content, the
+   reserved field of Register and the R and T bits. The cookies and keygen tokens
+   of the Mobility Header are 64 bits, with the new fields homeNonceIndex and
+   careOfNonceIndex. Ipv6RoutingHeader has the fields lastEntry, flags and tag of
+   SRv6. SCTP keeps its state cookie for captures with absolute time (the new field
+   creationTimeRaw), and it reads back the parameters and chunks that it lost
+   before, for example NR-SACK, ASCONF and the Forward-TSN-Supported parameter.
+   RTP, RTCP, DHCP and TCP serializers repair their round trips too.
+
+   The link layer serializers follow the standards more closely. Ethernet reads all
+   four kinds of the start-of-mPacket delimiter, and dissects the MAC control
+   (PAUSE) frame. LLC writes the DSAP and the SSAP in the standard order, MACsec
+   checks the EtherType 0x88E5 that it writes, and the acknowledgement of CsmaCaMac
+   has its own type code 2. These two changes change the bytes on the wire. Each
+   MRP frame now carries the address of the bridge; before, it carried an all-zero
+   source address. With real addresses, the election of an automatic manager works,
+   and an automatic manager sends TestMgrNack, so the results of the MRA
+   configurations change. MRP LinkUp and LinkDown carry the port role, and CFM
+   dissects the Continuity Check Message and models the MEG ID as a MAID.
+
+   There are new protocol dissectors: AODV (with UDP port 654), BGP (with TCP port
+   179), the Mobility Header, MLD (from ICMPv6), DHCP (with UDP ports 67 and 68),
+   RTP and RTCP. The new protocols come at the end of the protocol list, so the
+   existing protocol ids and fingerprints do not move.
+
+   The packet data fingerprints (~tND) of the affected simulations change. The new
+   serializer tests check these round trips.
+
+5. Packet API: region tags by type, type-aware field serializers, CRC-32/MPEG-2
+   and other additions
+
+   The removeTagsWherePresent() method of SharingRegionTagSet removed the region
+   tags of each type in the given range, and not only the tags of the requested
+   type. It now removes only the requested type, as its documentation states, and
+   so do Chunk::removeTagsWherePresent() and
+   Packet::removeRegionTagsWherePresent(). clearTags() has an optional predicate
+   that selects the tags to clear. Inside INET, this changes ResidenceTimeMeasurer:
+   at the end of a measurement, the FlowTag and the PacketEventTag of the packet
+   now stay.
+
+   FieldsChunkSerializer has two new protected hooks, serializeFields() and
+   deserializeFields(). deserializeFields() gets the chunk type that was requested
+   from ChunkSerializerRegistry, so a serializer for several chunk types can create
+   the requested type. The old hooks serialize(stream, chunk) and
+   deserialize(stream) are deprecated but still work: they are no longer pure
+   virtual, and the new hooks call them by default, so existing serializers need no
+   change. See the migration guide.
+
+   The checksum library has crc32_mpeg2(), and ChecksumType has the values
+   CHECKSUM_CRC32_ISO_HDLC (7) and CHECKSUM_CRC32_MPEG2 (8), so ChecksumInserter
+   and ChecksumChecker can use these CRCs through their checksumType parameter. The
+   old values keep their numbers.
+
+   L3AddressResolver::getHostNameWithMacAddress() gives the host that owns a MAC
+   address, by its path relative to the network, or the MAC address string if no
+   host owns it. Ipv4Header and Ipv6Header have the computed fields dscp and ecn,
+   so the inspectors and the packet filters can read them. L3Address, Ipv6Address
+   and clocktime_t fields can be edited in Qtenv, and the message files of projects
+   outside the inet namespace, for example Simu5G, can use the INET address types.
+
+6. New test suites: protocol tests, serializer tests and code coverage
+
+   The protocol tests grew from 13 files to about 1450. The framework in
+   tests/protocol/lib (ProtocolTester, PacketTap, TapRadioMedium, TcpTestApp,
+   declarative expectations, and the guide AUTHORING.md) runs a protocol in a small
+   scenario and checks its packets against the standard. The suites are folders of
+   tests/protocol: arp, dhcp, element, ethernet, frer, igmp, ipsec, ipv4, ipv6,
+   mld, mpls, nd, quic, rip, tcp (about 750 tests, with the tests of the RFCs and
+   the packetdrill tests), udp, vlan and wifi (also with tests for 802.11a, b, g, n
+   and ac). opp_run_protocol_tests runs them. A test of a feature that INET does
+   not implement has the expected result FAIL. bin/inet_run_packetdrill runs one
+   packetdrill script of the inet-gpl project; it needs INETGPL_ROOT.
+
+   The serializer tests in tests/serializer, which bin/inet_run_serializer_tests
+   runs, send each registered chunk type through its serializer, compare a corpus
+   of PCAP captures byte for byte, and compare the fields with an independent
+   decoder (tshark). tests/serializer/REMAINING_GAPS.md lists the known gaps.
+
+   make MODE=coverage builds INET for code coverage, and opp_export_coverage and
+   opp_coverage_report make the report. A GitHub workflow runs the coverage tests
+   on master each Sunday, and publishes the report at
+   https://inet-framework.github.io/coverage/. The Testing chapter of the
+   Developer's Guide describes it.
+
+   Each test category that the CI runs has its own GitHub workflow, and each
+   workflow runs opp_repl commands. A pull request runs only the tests that its
+   change can affect, and the full test runs come before the landing on master. The
+   feature test runs as opp_run_feature_tests, and tests/features/featuretest is
+   removed. The CI runs on Ubuntu 26.04 with clang 21.
+
+   Most of the IEEE 802.11 protocol tests, also the management tests, were
+   contributed by Miguel González-López.
+
+7. New examples and showcases, and repaired examples
+
+   New examples and showcases: examples/ethernet/providerbridging (IEEE 802.1ad
+   provider bridging); showcases/ethernet/sharedcore, two service providers that
+   share a core network, with the bridges configured by port type or by the maps of
+   VlanPolicyLayer; showcases/ethernet/tenbaset1s, "Bounded Channel Access on
+   10BASE-T1S: PLCA versus CSMA/CD"; examples/protocolelement/reliablemesh, a
+   reliable multi-hop wireless transfer made only of protocol elements; and a
+   Radiotap configuration of the PCAP recording showcase. The showcases of the new
+   category showcases/ethernet need the new feature EthernetShowcases.
+
+   opp_featuretool enable now also enables the features that the simulations of 11
+   example, tutorial and showcase features need, for example BgpTutorial,
+   RipTutorial, QuicExamples and QuicShowcases. Before, their simulations stopped
+   at setup.
+
+   Some examples did not do what their pages said, and they are repaired. The
+   inet-tahoe configuration of examples/inet/tcpclientserver runs TcpTahoe; before,
+   it ran TcpReno, so its results change. examples/mpls/net37 signals its LSP. The
+   Óbuda street map of the SatelliteMobility configuration of examples/mobility
+   shows. The frequencyGains of the PartiallyOverlappingFrequencyBands
+   configuration of showcases/wireless/crosstalk reach the analog model of the
+   transmitter. The medium visualizers of examples/wireless/obstacle show the
+   signals. Ini entries that had no effect are removed from 12 ini files. In the
+   lan80211 examples, the mobility of the hosts takes a random number stream apart
+   from the backoff of IEEE 802.11, so a change of the traffic no longer changes
+   the paths of the hosts; with the same seed as before, Ping1, TwoHosts and
+   Streaming1 give other paths, link breaks and traffic results. Because an A-MSDU
+   needs an HT peer now, the aggregation and TXOP showcases run between two ad hoc
+   HT hosts again, and examples/wireless/qos uses 802.11n. In examples/adhoc/qos,
+   the configuration MsduAggregation sends A-MSDUs over an 802.11n association now,
+   and the new configuration AdhocMsduAggregation sends them between two ad hoc HT
+   hosts. In examples/inet/shutdownrestart, each client application has a random
+   number stream of its own, so its sessions change.
+
+   The map image images/maps/europe-er.png was a Web Mercator image, but
+   GeoMapCanvasVisualizer stretches its image linearly in latitude, so the figures
+   on it were up to 5.4 degrees of latitude off. The image is now equirectangular,
+   and a model that shows it with GeoMapCanvasVisualizer must declare its window:
+
+     *.map.minLatitude = 35.6deg
+     *.map.maxLatitude = 67.6deg
+     *.map.minLongitude = -13.3deg
+     *.map.maxLongitude = 44.1deg
+
+   35 configurations, for example 22 QUIC examples, examples/inet/hierarchical99,
+   examples/inet/ipv4hook and the steps of tutorials/protocol, now have a real
+   sim-time-limit, at or after the time when the simulation runs out of events.
+   Their time averages change.
+
+   The repairs of the lan80211 examples and of the 802.11n configurations were
+   contributed by Miguel González-López.
+
+8. Documentation: the website from the repository, and new chapters for IEEE
+   802.11 and Ethernet bridging
+
+   The website inet.omnetpp.org and the documentation of the versions that
+   doc/src/versions.toml lists are now built with Sphinx from this repository.
+   doc/src/build builds them in the documentation builder image of OMNeT++ (with
+   the options --serve, --only, --versions and --pdf), and the site workflow
+   publishes them. The NED reference comes from opp_docgen. This build replaces the
+   old Jekyll and opp_neddoc build, and .readthedocs.yaml is removed.
+
+   The IEEE 802.11 chapters of the User's Guide and of the Developer's Guide are
+   rewritten. The Developer's Guide gives a map of the architecture by layer and
+   plane, figures of the interfaces, of the MAC and of the coordination functions,
+   and a catalog of the parts. The User's Guide follows the functions of the MAC,
+   and it describes HT, multiple protection, the mapped 5 GHz band and the limits
+   of the model. The Ethernet chapter of the User's Guide has new sections about
+   the architecture of a bridge (EthernetSwitch, BridgingLayer, the MAC address
+   table, STP, RSTP and MRP), VLANs, provider bridging (IEEE 802.1ad) and priority.
+   The User's Guide describes Radiotap capture, and the Testing chapter of the
+   Developer's Guide describes the fingerprint test with opp_repl and code
+   coverage.
+
+   About 30 showcase and tutorial pages are corrected, so that their text agrees
+   with the model: the names of parameters, configurations and modules, the
+   defaults, the keys of the visualizers, and the links to the source files of
+   moved showcases. tutorials/fingerprint teaches the fingerprint test with
+   opp_repl and the fingerprint store.
+
+Notable bug fixes are the following:
+
+1. TCP fixes
+
+   Many repairs also reach the algorithms and the parameters of INET 4.7, so they
+   change simulations with LegacyTcp too. TcpReno, TcpNewReno and DcTcp count
+   duplicate ACKs as RFC 5681 section 2 defines them, and restart after a timeout
+   with one full-sized segment of data. ssthresh comes from the FlightSize, also in
+   TcpTahoe, with a floor of two segments, and slow start grows by the acknowledged
+   bytes, as RFC 5681 states. Each classic flavour answers an ECN-Echo, TcpTahoe
+   answers the third duplicate ACK with slow start, and Reno and NewReno with SACK
+   recover as RFC 6675 states; SACK no longer stops the run for flavours other than
+   TcpReno. After a timeout, the duplicate ACKs of the segments that the sender
+   repeats start no new fast retransmit, also in TcpTahoe and TcpWestwood. An ACK
+   that changes the window is no duplicate ACK. The restart window applies only to
+   a connection with no data in flight, and the ACK that completes the handshake
+   does not grow cwnd. After an ECN-Echo at a window of one segment, the sender
+   waits for the retransmission timer, as RFC 3168 states. DCTCP marks its SYN,
+   SYN-ACK and RST with ECT, and starts its estimate DCTCP.Alpha at 1, as RFC 8257
+   states. An ECN-Echo ACK after the reduction of the window no longer grows the
+   window. TcpTahoe, TcpVegas, TcpWestwood and TcpNoCongestionControl, which make
+   no reduction at an ECN-Echo, now decline ECN, so their data carries no ECT.
+   TcpNewReno keeps two segments of window at the full acknowledgment of a
+   recovery, and TcpWestwood stays in fast recovery up to the acknowledgment of
+   recover, as RFC 6582 states. With SACK, the ACK that ends a recovery starts a
+   new one for a loss of the next window, and with the loss detection of DupThresh,
+   an ACK that moves SND.UNA with new SACK information is a duplicate ACK, as RFC
+   6675 states.
+
+   The receiver acknowledges at once when a segment fills a gap, also when it ends
+   where the out-of-order data ends, and when the unacknowledged data reach 2*RMSS
+   bytes; a segment of 1 byte gets a delayed ACK, as other small segments do, and a
+   receiver whose application reads explicitly (autoRead = false) delays its ACKs
+   too. Each segment carries the SACK blocks while out-of-order data stays, also a
+   data segment, and a retransmission skips the segments that the receiver SACKed.
+   The sender compares its window with the size of a segment with its SACK option.
+   The SACK option is also processed after the FIN of the peer, so a loss there no
+   longer waits for the timeout. Without the timestamp option, a retransmission of
+   the timed segment and the go-back after a timeout end the RTT measurement
+   (Karn's rule of RFC 6298). A retransmission of the first unacknowledged segment
+   outside a timeout restarts the retransmission timer when the timer would expire
+   sooner, as RFC 6298 requires. TS.Recent takes the timestamp of a copy that the
+   window test rejects (RFC 7323 appendix D). ECN data carry ECT(0), not ECT(1),
+   and the echo of a CE mark is in each acknowledging segment. PAWS drops a segment
+   with an old timestamp, and each segment after the handshake carries the
+   timestamp option. The sender avoids silly windows, and sends the data that it
+   holds after the RTO, limited to the range 0.1 s to 1 s; the persist timer no
+   longer overwrites the retransmission timer, and the first zero-window probe goes
+   when the window has been zero for one RTO. The SYN and the SYN-ACK carry a
+   window of at most 65535, and their options are aligned by what they carry. A
+   CLOSE with queued data enters FIN-WAIT-1 at once. After pmtudTimeout, the first
+   burst already has the restored MSS, and an ICMP error in SYN-SENT no longer
+   lowers the MSS option of the next SYN, as RFC 1191 and RFC 8201 state.
+
+   Nagle's algorithm now holds only new data, so it no longer holds a
+   retransmission until the next timeout. Limited Transmit sends only unsent data.
+   The automatic window scale (windowScalingFactor = -1) is the shift count of
+   Linux, ilog2 of the window less 15, so a window just below a power of two gets
+   one shift less, and the connection offers at most 65535 shifted by it. TcpVegas
+   follows the Vegas paper of Brakmo and Peterson more closely: it changes cwnd one
+   time for each RTT, ends slow start by the RTT of its distinguished segment,
+   stays in its linear mode after slow start, sets ssthresh to max(FlightSize / 2,
+   2*SMSS) at a fast retransmission, deflates the window at the end of a fast
+   recovery, and restarts with one segment after a timeout. Also, TcpVegas and
+   TcpWestwood take initialSsthresh, TcpWestwood takes RTT samples and sets its
+   threshold from its bandwidth estimate, and DumbTcp no longer sends an
+   acknowledged FIN again.
+
+   Some runs no longer stop: a stopped Tcp drops the segments that reach it, a hard
+   ICMP error in SYN_RCVD informs only an application that has the connection, and
+   a SEND of zero bytes sends nothing. TcpSpoof declares the checksum of its
+   segments correct, takes the ISS of the clock as Tcp does, and needs a
+   destAddress, which has no default now. Parameter values without a meaning, for
+   example an mss below 88 or a negative delayedAckTimeout, stop the run when a
+   connection opens, with an error that names the parameter.
+
+   These repairs move fingerprints and statistical results of the INET examples,
+   for example 27 fingerprints and 11 statistical results for the Nagle repair, and
+   30 fingerprints and 20 statistical results for the repairs of the parameters.
+
+2. IEEE 802.11 fixes
+
+   Ieee80211CompliantBands::band5GHz placed the channel centers 2.5 MHz off the 5
+   MHz grid of IEEE 802.11. Channel i now has its center at 5000 + 5 * (i + 1) MHz,
+   as IEEE Std 802.11-2024 Equation (17-27) states. Simulations with the "5 GHz"
+   band have a carrier 2.5 MHz higher, with a little more path loss and a little
+   less SNIR.
+
+   The default maxTransmissionDuration of MediumLimitCache (10 ms) was shorter than
+   a full-size frame at the DSSS rate of 1 Mbit/s, so a simulation stopped with
+   "Maximum transmission duration is exceeded" when rate control went down to 1
+   Mbit/s. Ieee80211RadioMedium now sets it to 35 ms. The timer that removes old
+   transmissions fires 25 ms later, which changes the event fingerprints (tplx) of
+   215 runs, but not their link-layer and network-layer trajectories.
+
+   The HT mode factory now includes the band and the preamble format in its cache
+   key, so a request for 5 GHz after an equivalent request for 2.4 GHz gets the
+   requested band and timing. The preamble duration of an HT or VHT transmission no
+   longer includes the HT-SIG or VHT-SIG-A field, which is the header part, so the
+   data part is no longer 8 us too short, and a short VHT frame no longer has a
+   negative data duration; the total duration does not change. The Block Ack
+   decoders no longer leak memory.
+
+   A station no longer stops with "Unknown control frame" when it receives a
+   response that no frame exchange waits for: an Ack or a CTS at a DCF station, a
+   CTS or a BlockAck at an HCF station. Such a frame arrives after its timeout, for
+   example from a peer far away. IEEE 802.11-2024 counts an Ack or a CTS only when
+   it starts within its timeout (10.3.2.11, 10.3.2.9), so the station ignores it.
+
+   Block Ack receipts and retries are counted correctly. A Basic Block Ack
+   recipient leaves the bitmap bit of a missing fragment clear, also before any
+   fragment arrives and across a wraparound of the sequence numbers, so the sender
+   retries the fragment. The duplicate-drop statistics now count the retries that
+   the Block Ack receive window finds as duplicates; Basic agreements also count
+   the retries of retained Normal Ack frames, and Compressed agreements count a
+   late retry only after a receipt for it. So these statistics can report more
+   drops with the same delivery. A group-addressed frame that ends a single
+   protection TXOP advertises a zero Duration/ID with Block Ack support on, also
+   when another frame is ready for a later TXOP.
+
+   The size limit of an A-MSDU counts the padding between the subframes, so a
+   packet that would exceed the limit stays in the queue. A receiver reassembles
+   the fragments of each multicast group apart; before, it could combine the
+   fragments of two groups after a loss.
+
+   The receive start delay of legacy OFDM now scales with the channel width, HT-SIG
+   and VHT-SIG-A take 48 coded data subcarriers, and the six tail bits of BCC DATA
+   are cleared after scrambling. The new receive start delay moves the timeouts of
+   ACK, CTS and Block Ack, so the results of many IEEE 802.11 examples and
+   showcases change. An acknowledged or discarded MPDU clears both its short and
+   its long retry counter, and an AP with Block Ack support off no longer crashes
+   on a BAR.
+
+   The corrections of the 5 GHz band, of the HT mode cache, of
+   maxTransmissionDuration, of the Block Ack decoders, of the Block Ack receipts
+   and retries, of the group frames, of the A-MSDU size, of the OFDM timing, of the
+   retry counters and of the BAR were contributed by Miguel González-López.
+
+3. Ethernet, VLAN, MRP and other link layer fixes
+
+   The classic MAC relays Ieee8021dRelay (the default relay of EthernetSwitch),
+   MacRelayUnit and MrpRelay work with an 802.1Q layer (ieee8021q.typename =
+   "Ieee8021qProtocol"). A forwarded frame keeps its VLAN tag, with its tag type,
+   VLAN ID, PCP and DEI; before, the relays sent each forwarded tagged frame
+   untagged. They look up destinations in the VLAN of the frame; before, they
+   looked up in VLAN 0, so they flooded tagged unicast frames. Learning per VLAN
+   and the static entries of a VLAN now take effect. In Ieee8021dRelay and
+   MrpRelay, a packet from the upper layer goes down with the tags that it
+   requests; before, the request was dropped. A switch without an 802.1Q layer for
+   a requested tag stops with an error, and no existing simulation changes, because
+   no protocol of INET above a relay requests a tag. MrpRelay no longer sends a
+   multicast frame back out of its arrival port or out of ring ports that MRP
+   blocks.
+
+   An 802.1Q tag inserter removed the user priority request after it encoded the
+   request into its tag, so nothing below the inserter got the user priority. In a
+   node with a C-tag and an S-tag, the outer tag had PCP 0, and an IEEE 802.11 or
+   CSMA/CA interface under an 802.1Q layer sent each frame without a priority. The
+   inserters now leave the user priority request on the packet, as IEEE Std
+   802.1Q-2018 6.9.2 requires, so an 802.11 MAC sends a QoS data frame, two bytes
+   longer, in the access category of the user priority, and the CSMA/CA MAC sends
+   with that priority. With the default VLAN policy VlanPolicyLayer, a port that
+   sends a VLAN untagged no longer sends a priority tag (VLAN ID 0) for a frame
+   that arrived tagged, so a configuration no longer needs forwardPcp = false for
+   this. On receive, nothing changes: in a node that removes two tags, the inner
+   tag sets the user priority. The results change for configurations that stack
+   802.1Q tag inserters in one node, and for an 802.1Q layer over an 802.11 or
+   CSMA/CA interface with a user priority request.
+
+   A static unicast entry of MacForwardingTable, from the forwardingTable
+   parameter, a configurator or the forwardingTableFile parameter, aged out after
+   the agingTime (120 s), and a learning switch wrote over it from the first frame
+   of that address. Static entries now stay for the whole simulation, and learning
+   does not write over them, as the User's Guide states; learned entries still age
+   out. Before, the switch flooded the destination after the entry aged out, and a
+   switch without a learner, such as a TsnSwitch with streams, kept flooding. A
+   station that moves to another port of a switch with a static entry for it is now
+   reached through the configured port until the entry changes.
+
+   EthernetMacPhy and EthernetCsmaMacPhy read only the bit error flag of the
+   received signal, and EthernetCsmaPhy wrote that flag over the flag of the frame.
+   A frame with its own bit error therefore passed up, and IPv6 stopped at an
+   assertion. These receivers now discard such a frame. A deserialized fragment
+   trailer (mCRC) of Ethernet frame preemption keeps its type, so the checker no
+   longer takes each valid fragment for the last one.
+
+   AckingMac checks the bit error of a received frame before it reads the MAC
+   header, so a frame with an incorrect header no longer stops the simulation. LMac
+   drops a data frame that does not fit in its slot with the reason PACKET_TOO_BIG
+   and sends only its control frame, so a simulation in which each frame fits gives
+   the same results; before, it stopped with "I am still sending a message, while a
+   new slot is starting!". The gate scheduling configurators no longer stop on an
+   interface without a datarate, for example a cellular or tunnel interface.
+
+   StreamRedundancyConfigurator assigns VLAN IDs from minVlanId; before, it ignored
+   the parameter and started from 0, which is also the default. A new configuration
+   during the run removes the rules of the old one in all network nodes; before, a
+   switch could still split a stream that it no longer splits. A path that does not
+   match the network stops the simulation with an error that names the stream, the
+   network nodes and the network interface; before, it caused a segmentation fault.
+   MacForwardingTable::removeMulticastAddressForwardingInterface() removes the
+   interface; before, it checked the opposite condition.
+
+   Some compound modules gave their submodules a wrong path of the interface table,
+   so the simulation did not start with the error "Module not found on path" or a
+   parameter without a value. LayeredEthernetInterface and
+   EthernetCutthroughInterface now pass interfaceTableModule to all their levels,
+   so a TsnDevice or a host with LayeredEthernetInterface can use a
+   TrafficConditionerLayer or a DiffservQueue in the interface. EthernetLayer,
+   BridgingLayer, DirectionReverserLayer, StreamRelayLayer, StreamCoderLayer,
+   StreamPolicyLayer, Ieee8021rLayer and MultiDomainGptp accept a relative path,
+   for example "^.interfaceTable". Ieee8022LlcLayer has the new parameter
+   interfaceTableModule, which the network node must set, and a network with it
+   starts.
+
+   The trailer fix of Ethernet fragments was contributed by Miguel González-López.
+
+4. Physical layer fixes
+
+   DielectricObstacleLoss attenuated a signal that crosses an obstacle by twice the
+   dB of the power decay of a plane wave in a low-loss material: a concrete wall of
+   0.2 m at 2.4 GHz took 3.085 dB instead of 1.542 dB. The loss is now exp(-2 alpha
+   z), with an attenuation constant that also holds for a large loss tangent, and a
+   material with resistivity 0 blocks the signal. For the INET materials at
+   microwave frequencies, the dielectric loss in dB is half of the former value.
+   This changes the results of simulations with enableDielectricLoss, for example
+   the examples obstacle and objectcache and the showcases wireless/ratecontrol,
+   visualizer/canvas/ieee80211 and visualizer/canvas/spectrum. The materials copper
+   and aluminium have their real resistivity, permittivity and permeability;
+   before, the loss of an object of these materials was NaN.
+
+   StochasticErrorModel and Ieee80211BerTableErrorModel did not initialize
+   ErrorModelBase, so a failed reception stopped the simulation with "Unknown
+   corruption mode", and the BER table model crashed for packet-level IEEE 802.11
+   transmissions. Both models now initialize their base, and the BER table model
+   reads the length of the PSDU from the PHY header.
+
+   With separateReceptionParts = true, the radio medium now computes the
+   interference, the noise and the SNIR of a reception again when a new
+   transmission overlaps it; before, an interferer that started after the preamble
+   or the header did not cause a bit error. The default mode, without separate
+   reception parts, does not change. The scalar "reception decision computation
+   count" now counts the decisions of the parts.
+
+   A radio that is created during the run now works with the radio medium. It is
+   added to the medium before its lifecycle starts, it sees a transmission in
+   progress as interference, and a radio without a receiver, for example a
+   NoiseSource, no longer crashes the medium. With listeningFilter = true, a radio
+   that changes its channel during its own transmission no longer crashes. With
+   attenuateWithCenterFrequency = false, DimensionalMediumAnalogModel no longer
+   throws "Cannot partition FrequencyDependentAttenuationFunction".
+
+5. Other fixes: packets, result filters, applications, external processes, DYMO,
+   mobility and visualization
+
+   A part of a flagged chunk now has the flags of the chunk, because a flag says
+   that the content is incomplete, incorrect or improperly represented, but not
+   where. Before, a part of a BitCountChunk, BitsChunk, ByteCountChunk or
+   BytesChunk was clean, so for example the first bytes of an incorrect BytesChunk
+   looked correct. A conversion keeps the incomplete and incorrect flags, so a
+   typed header that a protocol reads from incorrect bytes is incorrect too (the
+   deserializer still decides the improperly represented flag), two chunks with
+   different flags no longer merge, and SequenceChunk and SliceChunk give their
+   flags to their parts. Code that reads a part of flagged content must pass
+   PF_ALLOW_INCOMPLETE, PF_ALLOW_INCORRECT or PF_ALLOW_IMPROPERLY_REPRESENTED, as
+   it must for a whole flagged chunk. The operations of the packet API that only
+   move data, and the PCAP writers, pass these flags themselves.
+
+   A slice of a ByteCountChunk or a BitCountChunk keeps the fill value; before, it
+   serialized as default bytes, for example in a retransmission queue. A slice that
+   starts or ends inside a byte no longer stops serialization with "Cannot convert
+   between integer units", for example when Ppp cuts a frame at a disconnect. The
+   deserializers of both chunks read the fill value from the wire.
+
+   DataAgeFilter, ApplicationPacketSequenceNumberFilter, PacketLifeTimeFilter and
+   LifeTimePerRegionFilter no longer stop the run on a packet of length zero, for
+   example a UDP datagram that is only the header at a UdpSink.
+
+   When ExternalProcess could not start its command, for example a missing ping,
+   the child process ran the teardown of the simulation and killed the whole
+   process group, including the run script. Now the child exits with status 127,
+   and the parent applies its onExit policy.
+
+   UdpApp, IpApp and TcpServerApp now give their submodules the interface table of
+   the network node. So multicastInterface and joinLocalMulticastGroups of the UDP
+   applications, and interfaceName of PacketTagger and ContentBasedTagger, work;
+   before, they stopped the simulation with "Module not found on path".
+   PacketTagger and ContentBasedTagger have the new parameter interfaceTableModule,
+   which an application sets. A new mapping of StreamDecoder during the run
+   replaces the old one completely. A network with ForwardingService or
+   InterfaceService starts, and the interface of a route of ForwardingService is an
+   index into the interface table.
+
+   A DYMO node whose route discovery ran out of attempts no longer deletes the RREQ
+   wait timer twice, which corrupted the heap. The DynamicIPv6 configuration of the
+   DYMO example therefore runs.
+
+   PacketDropCanvasVisualizer read its dx parameter into dy too, so dy had no
+   effect. The canvas animation of a dropped packet now rises to the height dy, 64
+   pixels by default, for example in showcases/visualizer/canvas/packetdrop. The
+   icons of a transport connection disappear when TCP deletes the connection, as
+   the documentation of TransportConnectionVisualizer says. GeoMapCanvasVisualizer
+   installs its map projection in INITSTAGE_PHYSICAL_ENVIRONMENT, before the
+   mobility modules initialize; before, a StationaryMobility node on a map moved
+   away from the position of its parameters in a graphical user interface. With
+   initFromDisplayString = true, the p tag of a node on a map is a pixel of that
+   map; place the node with initialLatitude and initialLongitude to get the same
+   position in each user interface. StationaryMobility no longer takes the rounding
+   of the icon position for a drag. GeoSkyViewCanvasVisualizer draws the name of
+   the observer above each sky plot; its new parameters displayTitles and
+   titleFormat control the titles. Simulation results do not change.
 
 INET-4.7 (July 2026) — feature release
 --------------------------------------
