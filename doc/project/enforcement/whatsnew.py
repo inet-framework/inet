@@ -6,15 +6,17 @@ Rules RR-WHATSNEW-FILE and RR-MIGRATE-FILE in doc/project/rule/release.md say wh
 The file doc/whatsnew/README.md says how to write one. The commands, from the repository root:
 
   whatsnew.py preview [--rev REV]
-      Print the section of the version in development, numbered, as the release will show it.
+      Print the section of the version in development, numbered and wrapped, as the release will
+      show it.
   whatsnew.py check [--rev REV | --range BASE..HEAD]
       Check the entry files and the section files, and that the section of the version in
       development in WHATSNEW has no entry. With --range, check each commit of the range, and also
       that no commit adds a section to the index.rst of the migration guide; this reads only git
       objects, so the pull-request workflow can run it on untrusted content.
   whatsnew.py release HEADING --next HEADING
-      Write the entries into WHATSNEW as the section HEADING, put the heading of the next version in
-      development above it, and remove the entry files. In the migration guide, move the section
+      Write the entries into WHATSNEW as the section HEADING, wrapped at 80 columns of text as the
+      older sections are, put the heading of the next version in development above it, and remove
+      the entry files. In the migration guide, move the section
       files of development/ into the folder of the release, for example 4.8/, and write the two
       headings.
   whatsnew.py rebase UPSTREAM | --continue
@@ -31,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from collections import namedtuple
 from pathlib import Path
 
@@ -46,6 +49,9 @@ SECTIONS = [
 STUB = ("The entries of this version are files in doc/whatsnew/ until the release. "
         "To see them as one text, run doc/project/enforcement/whatsnew.py preview.")
 INDENT = "   "
+# The text width of WHATSNEW, as the sections before INET 4.8 have it. An entry file keeps one line for
+# each paragraph; the release and the preview wrap it.
+WRAP_WIDTH = 80
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.txt$")
 NUMBERED = re.compile(r"^(\d+)\.\s+(\S.*?)\s*$")
 UNDERLINE = re.compile(r"^-{3,}\s*$")
@@ -171,6 +177,38 @@ def development_entries(text):
         return []
     start, end = bounds
     return [(number, start + i, entry) for number, i, entry in parse_entries(lines[start:end])]
+
+
+def wrap_lines(lines, width=WRAP_WIDTH):
+    """The lines of a section of WHATSNEW, with each long paragraph line wrapped at width columns of
+    text. A line without an indent or with the indent of an entry body is a paragraph line; a
+    numbered title continues under its text. A line with a deeper indent, such as a table or a
+    configuration line, stays as it is, and so does a word that is longer than the width."""
+    out = []
+    for line in lines:
+        indent = line[:len(line) - len(line.lstrip(" "))]
+        if len(line) - len(indent) <= width or indent not in ("", INDENT):
+            out.append(line)
+            continue
+        numbered = NUMBERED.match(line) if not indent else None
+        rest = " " * (len(numbered.group(1)) + 2) if numbered else indent
+        out += textwrap.wrap(line.strip(), width=width + len(indent), initial_indent=indent,
+                             subsequent_indent=rest, break_long_words=False, break_on_hyphens=False)
+    return out
+
+
+def remove_stub(lines):
+    """The lines without the paragraph of the stub sentence, in one line or wrapped."""
+    out, paragraph = [], []
+    for line in lines + [""]:
+        if line.strip():
+            paragraph.append(line)
+            continue
+        if paragraph and " ".join(part.strip() for part in paragraph) != STUB:
+            out += paragraph
+        paragraph = []
+        out.append(line)
+    return out[:-1]
 
 
 def render_lists(entries):
@@ -458,7 +496,7 @@ def preview(tree):
     bounds = development_section(lines)
     heading = lines[bounds[0]] if bounds else "(in development)"
     entries, _ = read_entries(tree)
-    return "\n".join(heading_lines(heading) + render_lists(entries)).rstrip("\n") + "\n"
+    return "\n".join(wrap_lines(heading_lines(heading) + render_lists(entries))).rstrip("\n") + "\n"
 
 
 def flag(text):
@@ -610,9 +648,9 @@ def release(args):
         return 1
     start, end = bounds
     # The text of the section other than the stub sentence is the introduction of the release.
-    intro = dedent([line for line in lines[start + 2:end] if line.strip() != STUB])
-    released = heading_lines(args.heading) + (intro + [""] if intro else []) + render_lists(entries)
-    text = lines[:start] + heading_lines(args.next) + [STUB, ""] + released + lines[end:]
+    intro = dedent(remove_stub(lines[start + 2:end]))
+    released = wrap_lines(heading_lines(args.heading) + (intro + [""] if intro else []) + render_lists(entries))
+    text = lines[:start] + heading_lines(args.next) + wrap_lines([STUB]) + [""] + released + lines[end:]
     Path(WHATSNEW).write_text("\n".join(text).rstrip("\n") + "\n", encoding="utf-8")
     for entry in entries:
         (Path(ENTRY_DIR) / entry.section / entry.name).unlink()

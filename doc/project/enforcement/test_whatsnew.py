@@ -340,7 +340,7 @@ class CommandTest(RepositoryTest):
         self.assertFalse((self.root / "doc/whatsnew/fixes/tcp-a.txt").exists())
         text = (self.root / "WHATSNEW").read_text(encoding="utf-8")
         self.assertIn("INET-4.8.x (in development)\n---------------------------\n\n"
-                      f"{whatsnew.STUB}\n\n"
+                      + "\n".join(whatsnew.wrap_lines([whatsnew.STUB])) + "\n\n"
                       "INET-4.8 (March 2027) — feature release\n"
                       "---------------------------------------\n\n"
                       "Notable bug fixes are the following:\n\n1. A repair\n\n   It is repaired.\n\n"
@@ -384,6 +384,40 @@ class CommandTest(RepositoryTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = (self.root / "WHATSNEW").read_text(encoding="utf-8")
         self.assertIn("INET-4.8\n--------\n\nThis release adds X.\n\nNotable bug fixes", text)
+
+    def test_release_wraps_the_text_at_80_columns(self):
+        intro = "The introduction " * 12
+        body = "A long paragraph " * 12
+        table = "  " + "an unwrapped table line " * 4
+        self.write("WHATSNEW", STUBBED.replace(whatsnew.STUB, whatsnew.STUB + "\n\n" + intro.strip()))
+        self.write("doc/whatsnew/fixes/tcp-a.txt",
+                   "A repair whose title is longer than eighty characters, so that it continues below\n\n"
+                   f"{body.strip()}\n\n{table.rstrip()}\n")
+        result = self.run_tool("release", "INET-4.8", "--next", "INET-4.8.x (in development)")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "WHATSNEW").read_text(encoding="utf-8").splitlines()
+        released = lines[lines.index("INET-4.8"):]
+        self.assertIn("1. A repair whose title is longer than eighty characters, so that it continues", released)
+        self.assertIn("   below", released)
+        self.assertIn("   " + table.rstrip(), released)
+        for line in released:
+            if not line.startswith("     "):
+                self.assertLessEqual(len(line) - (len(line) - len(line.lstrip(" "))), whatsnew.WRAP_WIDTH, line)
+        paragraphs = "\n".join(released).split("\n\n")
+        self.assertIn(intro.strip(), [" ".join(p.split()) for p in paragraphs])
+        self.assertIn(body.strip(), [" ".join(p.split()) for p in paragraphs])
+        self.assertEqual(lines[lines.index("INET-4.8.x (in development)") + 3:lines.index("INET-4.8") - 1],
+                         whatsnew.wrap_lines([whatsnew.STUB]))
+
+    def test_release_takes_out_a_wrapped_stub(self):
+        wrapped = "\n".join(whatsnew.wrap_lines([whatsnew.STUB]))
+        self.write("WHATSNEW", STUBBED.replace(whatsnew.STUB, wrapped + "\n\nThis release adds X."))
+        self.write("doc/whatsnew/fixes/tcp-a.txt", "A repair\n\nIt is repaired.\n")
+        result = self.run_tool("release", "INET-4.8", "--next", "INET-4.8.x (in development)")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (self.root / "WHATSNEW").read_text(encoding="utf-8")
+        self.assertIn("INET-4.8\n--------\n\nThis release adds X.\n\nNotable bug fixes", text)
+        self.assertEqual(text.count(wrapped), 1)
 
 
 FIXES = "Notable bug fixes are the following:\n\n1. A repair\n"
