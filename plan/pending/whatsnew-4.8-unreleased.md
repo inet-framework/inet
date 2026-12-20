@@ -21,6 +21,22 @@ This plan writes the 4.8 section into `WHATSNEW` now, with a provisional heading
 
 ## Steps
 
-1. [ ] `whatsnew.py fold` with tests, the README and the rule RR-WHATSNEW-FILE. Commit.
-2. [ ] The release step with the provisional heading. Commit.
-3. [ ] Check: `whatsnew.py check`, the enforcement tests, a trial fold in a scratch worktree, `check-pull-request.sh` with the checker of `master`. Move this plan to `plan/done/`. Land through a pull request.
+1. [x] `whatsnew.py fold` with tests, the README and the rule RR-WHATSNEW-FILE. Commit.
+2. [x] The release step with the provisional heading. Commit.
+3. [x] Check: `whatsnew.py check`, the enforcement tests, a trial fold in a scratch worktree, `check-pull-request.sh` with the checker of `master`. Move this plan to `plan/done/`. Land through a pull request.
+
+## Results
+
+- `whatsnew.py fold` exists, with 3 new tests; the enforcement tests pass.
+- `WHATSNEW` has the section "INET-4.8 (unreleased) — feature release" with the 43 entries, and the 42 migration guide sections are in `doc/src/migration-guide/4.8/`. The version in development is "INET-4.8.x (in development)", and `doc/whatsnew/` has no entry file and an empty `order.txt`.
+- A trial fold in a scratch worktree with one late fix gave it the number 6 of the bug fixes, wrapped, and the final heading; `whatsnew.py check` passed before and after it.
+- After the release step, `doc/whatsnew/incompatible/`, `compatible/` and `fixes/` do not exist, because git keeps no empty folder. A pull request that adds an entry creates its folder.
+
+## At the release
+
+```sh
+doc/project/enforcement/whatsnew.py fold "INET-4.8 (unreleased) — feature release" --heading "INET-4.8 (<month> <year>) — feature release"
+git add -A WHATSNEW doc/whatsnew doc/src/migration-guide
+```
+
+Check the CI sentence of the introduction then (OMNeT++ 6.5, Ubuntu 26.04, clang 21).
