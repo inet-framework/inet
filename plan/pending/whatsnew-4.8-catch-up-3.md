@@ -1,4 +1,4 @@
-# The INET 4.8 release notes after the master of 2026-12-20
+# The INET 4.8 release notes after the master of 2026-12-20, wrapped and in the order of importance
 
 ## Summary
 
@@ -20,11 +20,17 @@ The themes of the 4.8 release notes cover the commits up to 593f579f0c ([plan/do
 
 - **V-1** As before (U-1), a repair of a feature that no release has yet gets no text of its own.
 - **V-2** The IEEE 802.11 repairs without an entry get text, because they change results of models that INET 4.7 has. All of them credit Miguel González-López.
+- **V-3** (the owner, 2026-12-20) `WHATSNEW` stays plain text wrapped at 80 columns, as its older sections are. `whatsnew.py release` and `preview` wrap the text; the entry files keep one line for each paragraph, as `doc/whatsnew/README.md` asks. A line with a deeper indent (a table or a configuration line) stays as it is.
+- **V-4** (the owner, 2026-12-20) The entries of each list are in the order of importance, as in the older sections: the most important protocols first, then the less important ones, then the infrastructure, then examples, tutorials and showcases, then documentation; the bug fixes are the last list. This replaces the order by file name of RR-WHATSNEW-FILE (owner choice of 2026-10-20). A new file `doc/whatsnew/order.txt` lists the entries in that order. An entry that it does not list comes after the listed ones, by file name, so a pull request that adds an entry needs no change of `order.txt`; `check` reports a line that names no entry file. The release empties the list.
 
 ## Steps
 
-1. [ ] IEEE 802.11: HT, frames on the wire, channel access, rates, fixes, examples. Commit.
-2. [ ] TCP: fixes, model rework. Commit.
-3. [ ] The other fixes: link layer, applications, mobility and visualizers, protocol elements. Commit.
-4. [ ] The changed results and the introduction. Commit.
-5. [ ] Check: `whatsnew.py check`, a review against the source, `check-pull-request.sh`. Move this plan to `plan/done/`.
+1. [x] IEEE 802.11: HT, frames on the wire, channel access, rates, fixes, examples. Commit.
+2. [x] TCP: fixes, model rework. Commit.
+3. [x] The other fixes: link layer, applications, mobility and visualizers, protocol elements. Commit.
+4. [x] The changed results and the introduction. Commit.
+5. [x] The corrections of the review. Commit.
+6. [ ] `whatsnew.py` wraps the text (V-3), with tests. Commit.
+7. [ ] `whatsnew.py` takes the order of `doc/whatsnew/order.txt` (V-4), with tests, the README and the rule RR-WHATSNEW-FILE. Commit.
+8. [ ] The section of the version in development in `WHATSNEW` wrapped, and `order.txt` for 4.8. Commit.
+9. [ ] Check: `whatsnew.py check`, the enforcement tests, a trial release, `check-pull-request.sh`. Move this plan to `plan/done/`.
