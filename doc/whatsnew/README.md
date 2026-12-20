@@ -73,4 +73,4 @@ doc/project/enforcement/whatsnew.py release "INET-4.8 (March 2027) — feature r
 git add -A WHATSNEW doc/whatsnew doc/src/migration-guide
 ```
 
-Text in the section of the version in development other than the sentence that points here becomes the introduction of the release. In the migration guide, the release moves the section files of `development/` into the folder of the release, for example `4.8/`, and writes the heading of the release below the heading of the next version in development.
+The release wraps the text of the section at 80 columns, with the indent of 3 spaces for the text of an entry, as the older sections of `WHATSNEW` are; an indented line of an entry, such as a table, stays as it is. The entry files keep one line for each paragraph. Text in the section of the version in development other than the sentence that points here becomes the introduction of the release. In the migration guide, the release moves the section files of `development/` into the folder of the release, for example `4.8/`, and writes the heading of the release below the heading of the next version in development.
