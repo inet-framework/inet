@@ -136,6 +136,17 @@ class FunctionTest(unittest.TestCase):
         lines = whatsnew.render_lists(entries, ["fixes/c.txt", "fixes/a.txt", "incompatible/x.txt"])
         self.assertEqual([line for line in lines if line[:1].isdigit()], ["1. C", "2. A", "3. B", "4. D"])
 
+    def test_fold_adds_the_entries_at_the_end_of_the_lists(self):
+        body = ["Intro.", "", whatsnew.SECTIONS[0][1], "", "1. A", "", "   Text a.", "",
+                whatsnew.SECTIONS[2][1], "", "1. F", "", "   Text f.", "", ""]
+        entries = [whatsnew.Entry("incompatible", "x.txt", "X", ["Text x."]),
+                   whatsnew.Entry("compatible", "c.txt", "C", ["Text c."]),
+                   whatsnew.Entry("fixes", "g.txt", "G", ["Text g."])]
+        self.assertEqual(whatsnew.fold_lists(body, entries), [
+            "Intro.", "", whatsnew.SECTIONS[0][1], "", "1. A", "", "   Text a.", "", "2. X", "", "   Text x.", "",
+            whatsnew.SECTIONS[1][1], "", "1. C", "", "   Text c.", "",
+            whatsnew.SECTIONS[2][1], "", "1. F", "", "   Text f.", "", "2. G", "", "   Text g.", "", ""])
+
     def test_a_rendered_list_reads_back_as_the_same_entries(self):
         entries = [e for _, _, e in whatsnew.development_entries(OLD_STYLE)]
         named = [e._replace(name=f"{n:02}.txt") for n, e in enumerate(entries)]
@@ -441,6 +452,52 @@ class CommandTest(RepositoryTest):
         self.assertEqual((self.root / "doc/whatsnew/order.txt").read_text(encoding="utf-8"),
                          "\n".join(whatsnew.ORDER_HEADER) + "\n")
         self.assertEqual(self.run_tool("check").returncode, 0)
+
+    def test_fold_moves_the_late_entries_and_gives_the_final_heading(self):
+        self.write("doc/src/migration-guide/index.rst", GUIDE_NEW)
+        self.commit("doc: add: the guide")
+        self.base = self.head()
+        self.write("doc/whatsnew/fixes/tcp-a.txt", "A repair\n\nIt is repaired.\n")
+        self.write("doc/src/migration-guide/development/udp-sockets.rst", "UDP Sockets\n~~~~~~~~~~~\n\nIt changed.\n")
+        self.commit("udp: change: the socket")
+        provisional, final = "INET-4.8 (unreleased) — feature release", "INET-4.8 (March 2027) — feature release"
+        self.assertEqual(self.run_tool("release", provisional, "--next", "INET-4.8.x (in development)").returncode, 0)
+        whatsnew_path = self.root / "WHATSNEW"
+        edited = whatsnew_path.read_text(encoding="utf-8").replace("It is repaired.", "It is repaired by hand.")
+        whatsnew_path.write_text(edited, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "doc: change: the unreleased 4.8 section")
+        self.write("doc/whatsnew/fixes/udp-b.txt", "A late repair\n\nIt came late.\n")
+        self.write("doc/whatsnew/compatible/tcp-c.txt", "A late feature\n\nIt is new.\n")
+        self.write("doc/src/migration-guide/development/tcp-late.rst", "TCP Late\n~~~~~~~~\n\nIt changed late.\n")
+        self.commit("tcp: add: late changes")
+        result = self.run_tool("fold", provisional, "--heading", final)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = whatsnew_path.read_text(encoding="utf-8")
+        self.assertNotIn(provisional, text)
+        self.assertIn(f"{final}\n{'-' * len(final)}\n\n"
+                      "Notable backward compatible changes are the following:\n\n1. A late feature\n\n   It is new.\n\n"
+                      "Notable bug fixes are the following:\n\n1. A repair\n\n   It is repaired by hand.\n\n"
+                      "2. A late repair\n\n   It came late.\n\nINET-4.7 (July 2026)", text)
+        self.assertFalse((self.root / "doc/whatsnew/fixes/udp-b.txt").exists())
+        guide = (self.root / "doc/src/migration-guide/index.rst").read_text(encoding="utf-8")
+        self.assertIn(f"{final}\n{'-' * len(final)}\n\n.. include-files:: 4.8/*.rst", guide)
+        self.assertNotIn(provisional, guide)
+        self.assertTrue((self.root / "doc/src/migration-guide/4.8/tcp-late.rst").is_file())
+        self.assertTrue((self.root / "doc/src/migration-guide/4.8/udp-sockets.rst").is_file())
+        self.git("add", "-A")
+        self.git("commit", "-qm", "doc: change: release 4.8")
+        self.assertEqual(self.run_tool("check").returncode, 0)
+        result = self.run_tool("check", "--range", f"{self.base}..HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_fold_needs_a_released_section(self):
+        self.write("doc/whatsnew/fixes/tcp-a.txt", "A repair\n\nIt is repaired.\n")
+        for section in ("INET-4.9 (unreleased)", "INET-4.7.x (in development)"):
+            result = self.run_tool("fold", section)
+            self.assertEqual(result.returncode, 1, section)
+            self.assertIn("has no released section", result.stderr)
+        self.assertTrue((self.root / "doc/whatsnew/fixes/tcp-a.txt").exists())
 
     def test_release_takes_out_a_wrapped_stub(self):
         wrapped = "\n".join(whatsnew.wrap_lines([whatsnew.STUB]))

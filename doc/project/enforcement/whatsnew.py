@@ -19,6 +19,11 @@ The file doc/whatsnew/README.md says how to write one. The commands, from the re
       the entry files. In the migration guide, move the section
       files of development/ into the folder of the release, for example 4.8/, and write the two
       headings.
+  whatsnew.py fold SECTION [--heading HEADING]
+      Move the entry files into the released section SECTION of WHATSNEW, at the end of each of its
+      lists, and the section files of development/ of the migration guide into the folder of its
+      version; with --heading, give the section its final heading. For a release whose text is in
+      WHATSNEW before the release date, with a provisional heading.
   whatsnew.py rebase UPSTREAM | --continue
       Rebase the current branch onto UPSTREAM. When a commit stops on a conflict in WHATSNEW, write
       the entries that the commit adds, changes or removes in the section of the version in
@@ -221,22 +226,58 @@ def remove_stub(lines):
     return out[:-1]
 
 
-def render_lists(entries, order=()):
-    """The three numbered lists of a version: in each list, the entries that order names (paths
-    such as "fixes/tcp-a.txt") in that order, then the other entries in the order of their names."""
+def ordered(entries, key, order):
+    """The entries of the list key: the entries that order names (paths such as "fixes/tcp-a.txt")
+    in that order, then the other entries in the order of their names."""
     rank = {path: i for i, path in enumerate(order)}
+    return sorted((e for e in entries if e.section == key),
+                  key=lambda e: (rank.get(f"{e.section}/{e.name}", len(rank)), e.name or ""))
+
+
+def render_items(items, first=1):
+    """The numbered entries of one list, from the number first, each with an empty line after it."""
+    out = []
+    for number, entry in enumerate(items, first):
+        out += [f"{number}. {entry.title}", ""]
+        out += [INDENT + line if line else "" for line in entry.body]
+        out.append("")
+    return out
+
+
+def render_lists(entries, order=()):
+    """The three numbered lists of a version, each in the order of ordered()."""
     out = []
     for key, heading in SECTIONS:
-        items = sorted((e for e in entries if e.section == key),
-                       key=lambda e: (rank.get(f"{e.section}/{e.name}", len(rank)), e.name or ""))
+        items = ordered(entries, key, order)
+        if items:
+            out += [heading, ""] + render_items(items)
+    return out
+
+
+def fold_lists(lines, entries, order=()):
+    """The lines of the body of a released section of WHATSNEW with the entries added, wrapped: at
+    the end of each of its lists, with the next numbers, and a list that the body does not have in
+    its place among the three lists. The other lines do not change."""
+    lines = list(lines)
+    for index, (key, heading) in enumerate(SECTIONS):
+        items = ordered(entries, key, order)
         if not items:
             continue
-        out += [heading, ""]
-        for number, entry in enumerate(items, 1):
-            out += [f"{number}. {entry.title}", ""]
-            out += [INDENT + line if line else "" for line in entry.body]
-            out.append("")
-    return out
+        heads = [next((i for i, line in enumerate(lines) if line.strip() == h), None) for _, h in SECTIONS]
+        if heads[index] is not None:
+            start = heads[index]
+            end = min([i for i in heads if i is not None and i > start] or [len(lines)])
+            numbers = [int(m[1]) for m in map(NUMBERED.match, lines[start:end]) if m]
+            last = max(i for i in range(start, end) if lines[i].strip())
+            lines[last + 1:last + 1] = [""] + wrap_lines(render_items(items, max(numbers, default=0) + 1))[:-1]
+            continue
+        later = [i for i in heads[index + 1:] if i is not None]
+        if later:
+            lines[later[0]:later[0]] = [heading, ""] + wrap_lines(render_items(items))
+        else:
+            last = max([i for i in range(len(lines)) if lines[i].strip()] or [-1])
+            lines[last + 1:last + 1] = ([""] if last >= 0 else []) + [heading, ""] + wrap_lines(render_items(items))[:-1]
+    return lines
 
 
 def heading_lines(heading):
@@ -509,6 +550,35 @@ def guide_release(heading, next_heading):
         new += heading_lines(heading) + [f"{INCLUDE} {folder}/*.rst", ""]
     text = lines[:block[0]] + new + lines[block[1]:]
     return "\n".join(text).rstrip("\n") + "\n", [(source, target / source.name) for source in sources], None
+
+
+def guide_fold(section, heading):
+    """(index.rst text, moves, error) of a fold into the released section: the text with its heading
+    renamed to heading, or with a new heading of the version below the version in development, and
+    the (source, target) of each section file of development/. (None, [], None) without a guide."""
+    path = Path(GUIDE)
+    if not path.is_file():
+        return None, [], None
+    match = re.match(r"INET-(\S+)", section)
+    folder = match[1] if match else ""
+    if not FOLDER.match(folder) or folder == DEVELOPMENT:
+        return None, [], f"the section \"{section}\" names no version such as INET-4.8"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    target = Path(GUIDE_DIR) / folder
+    sources = sorted((Path(GUIDE_DIR) / DEVELOPMENT).glob("*.rst"))
+    clash = [source.name for source in sources if (target / source.name).exists()]
+    if clash:
+        return None, [], f"{target} has {clash[0]} already"
+    heads = [i for i in range(len(lines) - 1) if lines[i].strip() == section.strip() and is_underline(lines[i + 1], "-")]
+    if heads:
+        lines[heads[0]:heads[0] + 2] = heading_lines(heading)[:2]
+    elif sources:
+        block = next(((start, end) for start, head, end in section_bounds(lines)
+                      if "(in development)" in lines[head]), None)
+        if not block:
+            return None, [], f"{GUIDE} has no heading of the version in development"
+        lines[block[1]:block[1]] = heading_lines(heading) + [f"{INCLUDE} {folder}/*.rst", ""]
+    return "\n".join(lines).rstrip("\n") + "\n", [(source, target / source.name) for source in sources], None
 
 
 def is_version_section(body):
@@ -858,6 +928,50 @@ def convert_guide(sha):
     return True, messages
 
 
+def fold(args):
+    tree = WorkTree()
+    lines = (tree.read(WHATSNEW) or "").splitlines()
+    headings = version_headings(lines)
+    found = [n for n, i in enumerate(headings) if lines[i].strip() == args.section.strip()]
+    if not found or "(in development)" in args.section:
+        print(f"whatsnew.py: WHATSNEW has no released section \"{args.section}\"", file=sys.stderr)
+        return 1
+    start = headings[found[0]]
+    end = headings[found[0] + 1] if found[0] + 1 < len(headings) else len(lines)
+    entries, problems = read_entries(tree)
+    if problems:
+        for path, problem in problems:
+            print(f"whatsnew.py: {path} {problem}", file=sys.stderr)
+        return 1
+    heading = args.heading or args.section
+    guide, moves, error = guide_fold(args.section, heading)
+    if error:
+        print(f"whatsnew.py: {error}", file=sys.stderr)
+        return 1
+    order, _ = read_order(tree)
+    section = heading_lines(heading)[:2] + fold_lists(lines[start + 2:end], entries, order)
+    text = lines[:start] + section + lines[end:]
+    Path(WHATSNEW).write_text("\n".join(text).rstrip("\n") + "\n", encoding="utf-8")
+    for entry in entries:
+        (Path(ENTRY_DIR) / entry.section / entry.name).unlink()
+    if tree.read(ORDER) is not None:
+        Path(ORDER).write_text("\n".join(ORDER_HEADER) + "\n", encoding="utf-8")
+    print(f"The section \"{heading}\" of WHATSNEW has {len(entries)} more entries, and "
+          f"{len(entries)} entry files are removed.")
+    if guide is not None:
+        Path(GUIDE).write_text(guide, encoding="utf-8")
+        for source, target in moves:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(target)
+        print(f"{len(moves)} section files of the migration guide moved from {DEVELOPMENT}/ into the folder of the release.")
+    bounds = development_section(lines)
+    if bounds and dedent(remove_stub(lines[bounds[0] + 2:bounds[1]])):
+        print("The section of the version in development has text other than the stub sentence; "
+              "fold leaves it there.")
+    print(f"Then run: git add -A {WHATSNEW} {ENTRY_DIR} {GUIDE_DIR}")
+    return 0
+
+
 def rebase(args):
     state = git_path("whatsnew-rebase")
     editor = {**os.environ, "GIT_EDITOR": "true"}
@@ -917,6 +1031,9 @@ def main(argv=None):
     command = commands.add_parser("release", help="write the entries into WHATSNEW for a release")
     command.add_argument("heading", help='for example "INET-4.8 (March 2027) — feature release"')
     command.add_argument("--next", required=True, help='for example "INET-4.8.x (in development)"')
+    command = commands.add_parser("fold", help="move the entries into a released section of WHATSNEW")
+    command.add_argument("section", help='the heading of the section, for example "INET-4.8 (unreleased) — feature release"')
+    command.add_argument("--heading", help='the final heading, for example "INET-4.8 (March 2027) — feature release"')
     command = commands.add_parser("rebase", help="rebase, and move the WHATSNEW entries into files")
     group = command.add_mutually_exclusive_group(required=True)
     group.add_argument("upstream", nargs="?", help="the branch to rebase onto, for example origin/master")
@@ -932,6 +1049,8 @@ def main(argv=None):
             return check(args)
         if args.command == "rebase":
             return rebase(args)
+        if args.command == "fold":
+            return fold(args)
         return release(args)
     except RuntimeError as error:
         print(f"whatsnew.py: {error}", file=sys.stderr)
