@@ -12,13 +12,15 @@ The modules that use the VLAN tags, for example the VLAN policy modules, the rel
 
 An 802.1Q tag inserter now takes the PCP of its tag from a PCP request of its tag type, from the user priority request (mapUserPriorityReqToPcpReq), or from defaultPcp, and it indicates that PCP as the user priority of the frame (mapPcpIndToUserPriorityInd). It leaves the user priority request on the packet for the layers below, as IEEE Std 802.1Q-2018 6.9.2 requires, unless removeUserPriorityReq is true. Before, defaultPcp overrode an explicit user priority request. A value outside [0, 7] is an error now. The defaultUserPriority parameter is removed:
 
-  **.qTagHeaderInserter.defaultUserPriority = 5  ->  **.qTagHeaderInserter.defaultPcp = 5
+  **.qTagHeaderInserter.defaultUserPriority = 5
+      -> **.qTagHeaderInserter.defaultPcp = 5
 
 The lookup and update methods of IMacForwardingTable, MacForwardingTable and MrpMacForwardingTable no longer have a default VLAN ID of 0. Code outside INET that calls them without a VLAN ID does not compile: give the VLAN of the frame, or 0 if the caller does not know VLANs.
 
 The new VLAN policy Ieee8021adPolicy, for the vlanPolicy submodule of BridgingLayer, configures each port of a bridge by its IEEE 802.1Q port type ("access", "trunk", "cnp" or "pnp") and its VLAN ids, in place of the four maps for each port of VlanPolicyLayer, and it follows the rules of the standard for these ports:
 
   *.switch.bridging.vlanPolicy.typename = "Ieee8021adPolicy"
-  *.switch.bridging.vlanPolicy.ports = {"eth0" : {"type" : "access", "vid" : 10}, "eth1" : {"type" : "trunk", "vids" : [10, 20]}}
+  *.switch.bridging.vlanPolicy.ports = {"eth0": {"type": "access", "vid": 10}, \
+      "eth1": {"type": "trunk", "vids": [10, 20]}}
 
 VlanPolicyLayer stays for VLAN id translation and other configurations, and its new VlanIndMapper can put the untagged ports of one bridge into different VLANs. The new example examples/ethernet/providerbridging and the new showcase showcases/ethernet/sharedcore show provider bridging. See the migration guide.
