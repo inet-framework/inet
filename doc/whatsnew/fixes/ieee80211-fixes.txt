@@ -12,4 +12,6 @@ Block Ack receipts and retries are counted correctly. A Basic Block Ack recipien
 
 The size limit of an A-MSDU counts the padding between the subframes, so a packet that would exceed the limit stays in the queue. A receiver reassembles the fragments of each multicast group apart; before, it could combine the fragments of two groups after a loss.
 
-The corrections of the 5 GHz band, of the HT mode cache, of maxTransmissionDuration, of the Block Ack decoders, of the Block Ack receipts and retries, of the group frames and of the A-MSDU size were contributed by Miguel González-López.
+The receive start delay of legacy OFDM now scales with the channel width, HT-SIG and VHT-SIG-A take 48 coded data subcarriers, and the six tail bits of BCC DATA are cleared after scrambling. The new receive start delay moves the timeouts of ACK, CTS and Block Ack, so the results of many IEEE 802.11 examples and showcases change. An acknowledged or discarded MPDU clears both its short and its long retry counter, and an AP with Block Ack support off no longer crashes on a BAR.
+
+The corrections of the 5 GHz band, of the HT mode cache, of maxTransmissionDuration, of the Block Ack decoders, of the Block Ack receipts and retries, of the group frames, of the A-MSDU size, of the OFDM timing, of the retry counters and of the BAR were contributed by Miguel González-López.
