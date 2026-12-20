@@ -1,3 +1,0 @@
-More modules accept a relative path in interfaceTableModule
-
-A relative path, for example "^.interfaceTable", is relative to the module that has the parameter. The modules TcpServerApp, EthernetLayer, BridgingLayer, DirectionReverserLayer, StreamRelayLayer, StreamCoderLayer, StreamPolicyLayer and Ieee8021rLayer gave such a path to their submodules without a change. The submodules looked for the interface table one level too low, and the simulation stopped with the error "Module not found on path". These modules now give their submodules the absolute path, as the other compound modules do. The network nodes of INET set an absolute path, so this fault showed only in models that set the parameter themselves.

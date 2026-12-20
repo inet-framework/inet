@@ -1,3 +1,0 @@
-StreamRedundancyConfigurator assigns VLAN IDs from minVlanId
-
-StreamRedundancyConfigurator ignored its minVlanId parameter and assigned VLAN IDs from 0. It now starts from minVlanId. The default value is 0, so a simulation that does not set the parameter gets the same VLAN IDs as before.

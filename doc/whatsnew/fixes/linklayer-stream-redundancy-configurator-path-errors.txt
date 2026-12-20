@@ -1,3 +1,0 @@
-StreamRedundancyConfigurator reports a path that does not match the network
-
-A path in the trees of a stream can name two network nodes without a common link, a network interface that the node does not have, or a network node that does not exist. StreamRedundancyConfigurator then stopped the simulation program with a segmentation fault. It now stops with an error that names the stream, the network nodes and the network interface.
