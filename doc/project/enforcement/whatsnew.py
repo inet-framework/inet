@@ -14,8 +14,8 @@ The file doc/whatsnew/README.md says how to write one. The commands, from the re
       that no commit adds a section to the index.rst of the migration guide; this reads only git
       objects, so the pull-request workflow can run it on untrusted content.
   whatsnew.py release HEADING --next HEADING
-      Write the entries into WHATSNEW as the section HEADING, wrapped at 80 columns of text as the
-      older sections are, put the heading of the next version in development above it, and remove
+      Write the entries into WHATSNEW as the section HEADING, in the order of doc/whatsnew/order.txt
+      and wrapped at 80 columns of text as the older sections are, put the heading of the next version in development above it, and remove
       the entry files. In the migration guide, move the section
       files of development/ into the folder of the release, for example 4.8/, and write the two
       headings.
@@ -39,6 +39,16 @@ from pathlib import Path
 
 ENTRY_DIR = "doc/whatsnew"
 WHATSNEW = "WHATSNEW"
+# The order of the entries of the version in development: the path of an entry file below
+# doc/whatsnew/ on each line, the most important first.
+ORDER = "doc/whatsnew/order.txt"
+ORDER_HEADER = [
+    "# The order of the entries of WHATSNEW for the version in development, the most important first.",
+    "# Each line is the path of an entry file below doc/whatsnew/, for example",
+    "# incompatible/tcp-algorithm-submodule.txt. The release writes the listed entries of each list in",
+    "# this order, and then the entries that this file does not list, in the order of their file names.",
+    "# The release empties the list. doc/whatsnew/README.md says how to order the entries.",
+]
 RULE = "RR-WHATSNEW-FILE"
 # The three lists of a version, in the order of WHATSNEW: the folder and the heading of each.
 SECTIONS = [
@@ -211,11 +221,14 @@ def remove_stub(lines):
     return out[:-1]
 
 
-def render_lists(entries):
-    """The three numbered lists of a version, in the order of the file names."""
+def render_lists(entries, order=()):
+    """The three numbered lists of a version: in each list, the entries that order names (paths
+    such as "fixes/tcp-a.txt") in that order, then the other entries in the order of their names."""
+    rank = {path: i for i, path in enumerate(order)}
     out = []
     for key, heading in SECTIONS:
-        items = sorted((e for e in entries if e.section == key), key=lambda e: e.name or "")
+        items = sorted((e for e in entries if e.section == key),
+                       key=lambda e: (rank.get(f"{e.section}/{e.name}", len(rank)), e.name or ""))
         if not items:
             continue
         out += [heading, ""]
@@ -266,13 +279,33 @@ def parse_entry_file(text):
     return title, [line.rstrip() for line in body], problems
 
 
+def read_order(tree):
+    """(paths, problems) of the order file of a tree: the paths that it lists, in its order, and
+    the problems of its lines; no file is an empty order."""
+    paths, problems = [], []
+    sections = {key for key, _ in SECTIONS}
+    for number, line in enumerate((tree.read(ORDER) or "").splitlines(), 1):
+        path = line.strip()
+        if not path or path.startswith("#"):
+            continue
+        parts = path.split("/")
+        if len(parts) != 2 or parts[0] not in sections or not NAME.match(parts[1]):
+            problems.append((ORDER, f"line {number} is not the path of an entry file, such as fixes/tcp-a.txt"))
+        elif path in paths:
+            problems.append((ORDER, f"line {number} names {path} a second time"))
+        else:
+            paths.append(path)
+    return paths, problems
+
+
 def read_entries(tree):
-    """(entries, problems) of all entry files of a tree; a problem is (path, text)."""
+    """(entries, problems) of all entry files of a tree, with the problems of the order file; a
+    problem is (path, text)."""
     entries, problems, titles = [], [], {}
     sections = {key for key, _ in SECTIONS}
     for path in tree.list(ENTRY_DIR):
         parts = path[len(ENTRY_DIR) + 1:].split("/")
-        if parts == ["README.md"]:
+        if parts in (["README.md"], ["order.txt"]):
             continue
         if len(parts) != 2 or parts[0] not in sections:
             problems.append((path, "is not in incompatible/, compatible/ or fixes/ of doc/whatsnew/"))
@@ -287,6 +320,10 @@ def read_entries(tree):
             problems.append((path, f"has the same title as {titles[title]}"))
         titles.setdefault(title, path)
         entries.append(Entry(parts[0], parts[1], title, body))
+    order, order_problems = read_order(tree)
+    problems += order_problems
+    names = {f"{e.section}/{e.name}" for e in entries}
+    problems += [(ORDER, f"names {path}, which is no entry file") for path in order if path not in names]
     return entries, problems
 
 
@@ -496,7 +533,8 @@ def preview(tree):
     bounds = development_section(lines)
     heading = lines[bounds[0]] if bounds else "(in development)"
     entries, _ = read_entries(tree)
-    return "\n".join(wrap_lines(heading_lines(heading) + render_lists(entries))).rstrip("\n") + "\n"
+    order, _ = read_order(tree)
+    return "\n".join(wrap_lines(heading_lines(heading) + render_lists(entries, order))).rstrip("\n") + "\n"
 
 
 def flag(text):
@@ -649,11 +687,15 @@ def release(args):
     start, end = bounds
     # The text of the section other than the stub sentence is the introduction of the release.
     intro = dedent(remove_stub(lines[start + 2:end]))
-    released = wrap_lines(heading_lines(args.heading) + (intro + [""] if intro else []) + render_lists(entries))
+    order, _ = read_order(tree)
+    released = wrap_lines(heading_lines(args.heading) + (intro + [""] if intro else [])
+                          + render_lists(entries, order))
     text = lines[:start] + heading_lines(args.next) + wrap_lines([STUB]) + [""] + released + lines[end:]
     Path(WHATSNEW).write_text("\n".join(text).rstrip("\n") + "\n", encoding="utf-8")
     for entry in entries:
         (Path(ENTRY_DIR) / entry.section / entry.name).unlink()
+    if tree.read(ORDER) is not None:
+        Path(ORDER).write_text("\n".join(ORDER_HEADER) + "\n", encoding="utf-8")
     print(f"WHATSNEW has the section \"{args.heading}\" with {len(entries)} entries, and "
           f"{len(entries)} entry files are removed.")
     if guide is not None:
