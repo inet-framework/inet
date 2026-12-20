@@ -1,3 +1,0 @@
-A network with Ieee8022LlcLayer starts
-
-A network with this module could not start. The MessageDispatcher in the layer had no value for interfaceTableModule, and the two packet multiplexers got protocol registrations before they were ready for them. Ieee8022LlcLayer now has the parameter interfaceTableModule and passes it down, and it starts its submodules in the correct order. The network node must set the parameter. No network of INET uses this module.

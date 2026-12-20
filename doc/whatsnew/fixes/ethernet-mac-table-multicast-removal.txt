@@ -1,3 +1,0 @@
-MacForwardingTable removes an interface from a multicast entry
-
-The function removeMulticastAddressForwardingInterface() of MacForwardingTable checked the opposite condition. It stopped with the error "Cannot find interface" when the multicast entry had the interface, and it did nothing when the entry did not have it. It now removes the interface, and it stops with the error only when the entry does not have the interface. No model in INET calls this function, so only models of users can see the change.

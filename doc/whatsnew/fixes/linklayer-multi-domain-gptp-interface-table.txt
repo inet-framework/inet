@@ -1,3 +1,0 @@
-MultiDomainGptp accepts a relative path in interfaceTableModule
-
-MultiDomainGptp gave a relative path, for example "^.interfaceTable", to its Gptp submodules in a form that was relative to the submodule. The simulation stopped with the error "Module not found on path". MultiDomainGptp now gives them the absolute path. The network nodes of INET set an absolute path, so this fault showed only in models that set the parameter themselves.

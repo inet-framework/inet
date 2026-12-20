@@ -1,3 +1,0 @@
-IpSourceApp and IpSinkApp find the interface table of the network node
-
-IpApp set the path of the interface table to a module inside the application, and no such module exists. A module in the application that needs the interface table, for example a PacketTagger with interfaceName, stopped the simulation with the error "Module not found on path". IpApp now passes its own interfaceTableModule parameter down, which the network node sets.
