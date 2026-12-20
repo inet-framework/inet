@@ -80,3 +80,14 @@ git add -A WHATSNEW doc/whatsnew doc/src/migration-guide
 ```
 
 The release wraps the text of the section at 80 columns, with the indent of 3 spaces for the text of an entry, as the older sections of `WHATSNEW` are; an indented line of an entry, such as a table, stays as it is. The entry files keep one line for each paragraph. Text in the section of the version in development other than the sentence that points here becomes the introduction of the release. In the migration guide, the release moves the section files of `development/` into the folder of the release, for example `4.8/`, and writes the heading of the release below the heading of the next version in development.
+
+### Read and change the text before the release date
+
+To read and change the text of a release before its date, run the release with a provisional heading, for example `"INET-4.8 (unreleased) — feature release"`. The text is then in `WHATSNEW`, and a pull request can change it there by hand. A pull request that lands later still adds an entry file, for the next version in development. At the release, move these entries into the section and give it its final heading:
+
+```sh
+doc/project/enforcement/whatsnew.py fold "INET-4.8 (unreleased) — feature release" --heading "INET-4.8 (March 2027) — feature release"
+git add -A WHATSNEW doc/whatsnew doc/src/migration-guide
+```
+
+`fold` adds the entry files at the end of the lists of the section, with the next numbers and in the order of `order.txt`, and it changes no other line of the section. It moves the sections of `development/` of the migration guide into the folder of the release, and it writes the final heading into `WHATSNEW` and into the migration guide.
