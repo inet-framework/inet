@@ -8,7 +8,7 @@ Each release note of the version in development is a file of its own in this fol
    - `incompatible/`: "Notable backward incompatible changes".
    - `compatible/`: "Notable backward compatible changes".
    - `fixes/`: "Notable bug fixes".
-2. Name the file `<area>-<topic>.txt`. The area is the area of the commit subject in lower case, for example `tcp`, `ieee80211`, `ipv6`, `queueing` or `radio`. The topic is a few words of the title. Use only lower-case letters, digits and hyphens. The release puts the entries of a list in the order of their file names, so the entries of one area stand together.
+2. Name the file `<area>-<topic>.txt`. The area is the area of the commit subject in lower case, for example `tcp`, `ieee80211`, `ipv6`, `queueing` or `radio`. The topic is a few words of the title. Use only lower-case letters, digits and hyphens. A new entry needs no line in `order.txt`: the release puts it after the entries that `order.txt` lists, in the order of the file names ([Order the release notes](#order-the-release-notes)).
 3. Write the title on line 1, without a number. Leave line 2 empty. Then write the text: each paragraph on one line, with one empty line between paragraphs. Indent a table or a configuration line by two spaces.
 4. Put the file in the commit that makes the change ([TR-SHIP-WITH](../project/rule/testing.md#tr-ship-with)). To change a release note, change its file.
 
@@ -25,6 +25,12 @@ The parameters that only one algorithm reads moved from Tcp to the type of that 
 ```
 
 Do not add an entry to `WHATSNEW` itself. Its section of the version in development has only a sentence that points to this folder.
+
+## Order the release notes
+
+Before a release, list the entries in `doc/whatsnew/order.txt`, the most important first, as the older sections of `WHATSNEW` are ordered. In the backward incompatible list and in the backward compatible list, put the most important protocols first, then the less important protocols, then the infrastructure (for example the packet API, queueing, serializers, visualizers and tools), then examples, tutorials and showcases, then the documentation. The bug fixes are the last list.
+
+Each line of `order.txt` is the path of an entry file below `doc/whatsnew/`, for example `incompatible/tcp-algorithm-submodule.txt`; a line that starts with `#` is a comment. The release writes the listed entries of each list in this order, and then the entries that the file does not list, in the order of their file names. So a pull request that adds an entry does not change `order.txt`. A pull request that removes or renames an entry changes its line, because `whatsnew.py check` reports a line that names no entry file. The release empties the list.
 
 ## Add a section to the migration guide
 

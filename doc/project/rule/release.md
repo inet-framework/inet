@@ -78,9 +78,9 @@ The entry says what a user can now do, or what changed under them — not which 
 
 **A release note of the version in development is a file of its own in `doc/whatsnew/`, and no change writes it into `WHATSNEW`.**
 
-Each entry is one file in `doc/whatsnew/incompatible/`, `compatible/` or `fixes/`, with the name `<area>-<topic>.txt`. [doc/whatsnew/README.md](../../whatsnew/README.md) gives the format. A change of an entry changes its file. At the release, `whatsnew.py release` writes the files into `WHATSNEW` as numbered lists, in the order of the file names, and removes them.
+Each entry is one file in `doc/whatsnew/incompatible/`, `compatible/` or `fixes/`, with the name `<area>-<topic>.txt`. [doc/whatsnew/README.md](../../whatsnew/README.md) gives the format. A change of an entry changes its file. At the release, `whatsnew.py release` writes the files into `WHATSNEW` as numbered lists, in the order of importance that `doc/whatsnew/order.txt` gives and wrapped at 80 columns, as the older sections are, and removes them.
 
-The reason is parallel work. When each pull request adds its entry as the next number at the end of a list in `WHATSNEW`, all of them change the same lines and choose the same number. Each landing then makes every other open pull request conflict. On 2026-10-20, 29 of the 70 open pull requests that conflicted with `master` conflicted in `WHATSNEW`, and the numbers on `master` were already wrong. Two files cannot conflict, and a number that a tool writes cannot be wrong.
+The reason is parallel work. When each pull request adds its entry as the next number at the end of a list in `WHATSNEW`, all of them change the same lines and choose the same number. Each landing then makes every other open pull request conflict. On 2026-10-20, 29 of the 70 open pull requests that conflicted with `master` conflicted in `WHATSNEW`, and the numbers on `master` were already wrong. Two files cannot conflict, and a number that a tool writes cannot be wrong. A pull request that adds an entry does not change `order.txt`, because an entry that the file does not list comes after the listed ones; the file changes when a release is prepared.
 
 *Enforced at T3 — [check-whatsnew.sh](../enforcement/check-whatsnew.sh), a series gate of the pull-request CI; [whatsnew.py](../enforcement/whatsnew.py) `check` by hand.*
 

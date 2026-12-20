@@ -130,6 +130,12 @@ class FunctionTest(unittest.TestCase):
             "1. A", "", "   Text a.", "", "     table", "",
             "2. B", "", "   Text b.", ""])
 
+    def test_the_order_file_puts_its_entries_first(self):
+        entries = [whatsnew.Entry("fixes", f"{name}.txt", name.upper(), [f"Text {name}."])
+                   for name in ("a", "b", "c", "d")]
+        lines = whatsnew.render_lists(entries, ["fixes/c.txt", "fixes/a.txt", "incompatible/x.txt"])
+        self.assertEqual([line for line in lines if line[:1].isdigit()], ["1. C", "2. A", "3. B", "4. D"])
+
     def test_a_rendered_list_reads_back_as_the_same_entries(self):
         entries = [e for _, _, e in whatsnew.development_entries(OLD_STYLE)]
         named = [e._replace(name=f"{n:02}.txt") for n, e in enumerate(entries)]
@@ -408,6 +414,33 @@ class CommandTest(RepositoryTest):
         self.assertIn(body.strip(), [" ".join(p.split()) for p in paragraphs])
         self.assertEqual(lines[lines.index("INET-4.8.x (in development)") + 3:lines.index("INET-4.8") - 1],
                          whatsnew.wrap_lines([whatsnew.STUB]))
+
+    def test_check_reports_the_problems_of_the_order_file(self):
+        self.write("doc/whatsnew/fixes/tcp-a.txt", "A repair\n\nIt is repaired.\n")
+        self.write("doc/whatsnew/order.txt", "\n".join(whatsnew.ORDER_HEADER)
+                   + "\nfixes/tcp-a.txt\nfixes/tcp-a.txt\ntcp-b.txt\nfixes/tcp-gone.txt\n")
+        result = self.run_tool("check")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("names fixes/tcp-a.txt a second time", result.stdout)
+        self.assertIn("is not the path of an entry file", result.stdout)
+        self.assertIn("names fixes/tcp-gone.txt, which is no entry file", result.stdout)
+        self.assertNotIn("is not in incompatible/", result.stdout)
+
+    def test_release_takes_the_order_and_empties_it(self):
+        for name, title in (("tcp-a", "First by name"), ("udp-b", "Second by name"), ("ipv6-c", "Third by name")):
+            self.write(f"doc/whatsnew/fixes/{name}.txt", f"{title}\n\nText.\n")
+        self.write("doc/whatsnew/order.txt", "\n".join(whatsnew.ORDER_HEADER) + "\nfixes/udp-b.txt\n")
+        self.assertEqual(self.run_tool("check").returncode, 0)
+        preview = self.run_tool("preview").stdout
+        self.assertLess(preview.index("1. Second by name"), preview.index("2. Third by name"))
+        self.assertLess(preview.index("2. Third by name"), preview.index("3. First by name"))
+        result = self.run_tool("release", "INET-4.8", "--next", "INET-4.8.x (in development)")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (self.root / "WHATSNEW").read_text(encoding="utf-8")
+        self.assertIn("1. Second by name\n\n   Text.\n\n2. Third by name\n\n   Text.\n\n3. First by name", text)
+        self.assertEqual((self.root / "doc/whatsnew/order.txt").read_text(encoding="utf-8"),
+                         "\n".join(whatsnew.ORDER_HEADER) + "\n")
+        self.assertEqual(self.run_tool("check").returncode, 0)
 
     def test_release_takes_out_a_wrapped_stub(self):
         wrapped = "\n".join(whatsnew.wrap_lines([whatsnew.STUB]))
