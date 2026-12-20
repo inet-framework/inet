@@ -1,3 +1,0 @@
-STATUS of a fresh socket gives backoff and probes 0 and reordering 3, as Linux
-
-A STATUS request on a socket that never opened answered backoff and probes with 4294967295 and left reordering unset. Linux answers with the values of a fresh socket: backoff and probes 0, and the reordering degree of the default, 3. Now the model does the same. Simulations that read STATUS before a connection opens change.

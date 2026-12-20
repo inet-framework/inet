@@ -1,3 +1,0 @@
-STATUS lost gives the segments marked lost also without SACK, as Linux
-
-The lost field of the STATUS reply, tcpi_lost of Linux, gave 4294967295 without SACK, although the model marks segments lost then too, at a timeout and at a fast retransmit. Linux counts them in both cases. Now the field gives the segments marked lost also without SACK. Simulations that read STATUS lost on connections without SACK change.

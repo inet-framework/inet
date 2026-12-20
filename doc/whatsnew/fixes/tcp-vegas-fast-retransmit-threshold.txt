@@ -1,3 +1,0 @@
-TcpVegas sets the slow-start threshold at a fast retransmission
-
-At a fast retransmission, TcpVegas cut the congestion window by a quarter and added three segments, and it left the slow-start threshold as it was, so after a loss in slow start it stayed in slow start. No source gives that rule: the Vegas paper of Brakmo and Peterson extends the retransmission of Reno, decreases the window only once for each loss and names no amount of its own, and Reno halves. TcpVegas now sets the threshold to max(FlightSize / 2, 2*SMSS) and the window to the threshold plus three segments, as RFC 5681 section 3.2 says, still only once for each loss, and the ssthresh signal records the threshold. Simulations with TcpVegas and a fast retransmission change.

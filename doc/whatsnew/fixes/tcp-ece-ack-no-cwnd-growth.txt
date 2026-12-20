@@ -1,3 +1,0 @@
-An ECN-Echo ACK after the ECN reduction does not grow the congestion window
-
-RFC 3168 says that a sender should not increase the congestion window in response to an ECN-Echo ACK, and Linux grows no window in its CWR state. TcpReno, TcpNewReno, TcpCubic and DcTcp reacted to ECN-Echo once per round trip, but each later ECN-Echo ACK of that round trip grew the window. Now no ECN-Echo ACK grows the window. Simulations with ECN and marking queues change, for example examples/inet/dctcp and examples/inet/redmarker.

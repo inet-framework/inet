@@ -1,3 +1,0 @@
-TCP sends no tail loss probe without RACK
-
-With SACK and lossDetectionMode = "dupthresh", the loss detection of RFC 6675, Tcp sent tail loss probes, because tlpEnabled is true by default. RFC 8985 says that TLP requires RACK, and Linux has no loss detection without RACK. Now Tcp sends a probe only with lossDetectionMode = "rack", the default; with "dupthresh" the retransmission timer repairs a lost tail. Simulations that select "dupthresh" without turning tlpEnabled off change.

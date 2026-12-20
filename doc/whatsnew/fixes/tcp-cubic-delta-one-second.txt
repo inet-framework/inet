@@ -1,3 +1,0 @@
-TcpCubic ignores the RTT samples of the first second of an epoch, as Linux
-
-The parameter delta of TcpCubic, the time from the start of an epoch of congestion avoidance during which the RTT samples are ignored, was 10 ms by default. Linux ignores them for one second. The default is now 1 s. Simulations with TcpCubic or LinuxTcp that take RTT samples in the first second of an epoch change.

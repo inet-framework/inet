@@ -1,3 +1,0 @@
-An AccECN receiver acknowledges CE-marked data at once after a packet that was not CE
-
-RFC 9768 asks an AccECN data receiver to send an ACK whenever a data packet marked CE arrives after a packet that was not CE. The model delayed that ACK as any other, so the sender learned of the congestion up to a delayed-ACK timeout later. Now such a packet gets an immediate ACK. The new parameter accEcnChangeTriggeredAck = "linux", the default of LinuxTcp, gives the rule of Linux instead: an immediate ACK at each change of the codepoint of an acceptable packet. Simulations with AccECN and CE marks change.

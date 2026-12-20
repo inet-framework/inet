@@ -1,3 +1,0 @@
-TcpVegas restarts with a window of one segment after a retransmission timeout
-
-After a retransmission timeout, TcpVegas set the congestion window to two segments. RFC 5681 section 3.1 limits the window after a timeout to the loss window of one full-sized segment, and the Vegas paper of Brakmo and Peterson keeps the coarse-grained timeout of Reno and restarts slow start with one segment. TcpVegas now sets the window to one segment at a timeout. Simulations with TcpVegas and a retransmission timeout change.

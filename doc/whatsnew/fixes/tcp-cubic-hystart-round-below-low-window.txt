@@ -1,3 +1,0 @@
-TcpCubic starts the rounds of HyStart also below the low window
-
-HyStart of TcpCubic started its rounds of RTT samples only from hystartLowWindow segments on, so the first round began at the low window with the minimum of an older round, and slow start could end early. Linux starts each round of HyStart before it checks the low window. TcpCubic now does the same, so slow start ends where Linux ends it. Simulations with TcpCubic or LinuxTcp in which HyStart ends slow start change.

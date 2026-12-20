@@ -1,3 +1,0 @@
-TcpNewReno keeps two segments of window at a full acknowledgment
-
-At the acknowledgment that ends a fast recovery without SACK, TcpNewReno set cwnd to min(ssthresh, FlightSize + SMSS), so with less than one segment outstanding the window was one segment. RFC 6582 sets it to min(ssthresh, max(FlightSize, SMSS) + SMSS). Now TcpNewReno does so, and TcpCubic without SACK too, which uses the same recovery. Simulations with TcpNewReno or TcpCubic without SACK and losses change.

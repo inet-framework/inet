@@ -1,3 +1,0 @@
-adaptiveDelayedAcks sends the delayed ACK of a short or pushed segment at the read that empties the receive queue
-
-With adaptiveDelayedAcks (LinuxTcp) outside the pingpong mode, Linux acknowledges a segment shorter than the received MSS, or a pushed one of that size, when the application reads the receive queue empty. The model waited for the delayed ACK timer. Now a read that empties the receive queue sends the delayed ACK of such a segment. Applications in autoRead mode issue no read, so their ACKs do not change; simulations with explicit reads and adaptiveDelayedAcks change.
