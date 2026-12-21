@@ -618,8 +618,8 @@ Otherwise, there is an easy way to install INET and OMNeT++ using `opp_env
 
 .. code-block:: bash
 
-    $ opp_env run inet-master --init -w inet-workspace --install --build-modes=release --chdir \
-       -c 'cd inet-master/showcases/ethernet/tenbaset1s && inet'
+    $ opp_env run inet-4.8 --init -w inet-workspace --install --build-modes=release --chdir \
+       -c 'cd inet-4.8.*/showcases/ethernet/tenbaset1s && inet'
 
 This command creates an ``inet-workspace`` directory, installs the appropriate
 versions of INET and OMNeT++ within it, and launches the ``inet`` command in the
@@ -630,7 +630,7 @@ workspace and then open an interactive shell:
 
 .. code-block:: bash
 
-    $ opp_env install --init -w inet-workspace --build-modes=release inet-master
+    $ opp_env install --init -w inet-workspace --build-modes=release inet-4.8
     $ cd inet-workspace
     $ opp_env shell
 
