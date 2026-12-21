@@ -38,7 +38,8 @@ void TcpGenericServerThread::dataArrived(Packet *msg, bool)
 
     if (!appmsg)
         throw cRuntimeError("Message (%s)%s has no GenericAppMsgReq region tag -- either the wrong "
-                "client app, or a transport that does not preserve region tags (e.g. TcpLwip)",
+                "client app, or a transport that does not preserve region tags (e.g. emulation, or "
+                "TcpLwip with checksumMode = \"computed\", a known defect)",
                 msg->getClassName(), msg->getName());
 
     if (appmsg->getReplyDelay() > 0)
