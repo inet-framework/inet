@@ -414,8 +414,8 @@ Ensure that ``opp_env`` is installed on your system, then execute:
 
 .. code-block:: bash
 
-    $ opp_env run inet-4.6 --init -w inet-workspace --install --no-isolated --build-modes=release --options=inet:full --chdir \
-       -c 'cd inet-4.6.*/showcases/emulation/babel && sudo setcap cap_sys_admin+ep $(which opp_run_release) && inet'
+    $ opp_env run inet-4.8 --init -w inet-workspace --install --no-isolated --build-modes=release --options=inet:full --chdir \
+       -c 'cd inet-4.8.*/showcases/emulation/babel && sudo setcap cap_sys_admin+ep $(which opp_run_release) && inet'
 
 This command creates an ``inet-workspace`` directory, installs the appropriate
 versions of INET and OMNeT++ within it, and launches the ``inet`` command in the
@@ -426,7 +426,7 @@ workspace and then open an interactive shell:
 
 .. code-block:: bash
 
-    $ opp_env install --init -w inet-workspace inet-4.6 --build-modes=release --options=inet:full
+    $ opp_env install --init -w inet-workspace inet-4.8 --build-modes=release --options=inet:full
     $ cd inet-workspace
     $ sudo setcap cap_sys_admin+ep omnetpp-*/bin/opp_run_release
     $ opp_env shell --options=inet:full
