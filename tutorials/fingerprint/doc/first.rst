@@ -98,6 +98,8 @@ Two commands of ``opp_repl`` work with the store:
 - ``opp_run_fingerprint_tests`` runs the simulations. It compares the calculated fingerprints with the stored ones.
 - ``opp_update_fingerprint_test_results`` runs the simulations. It records the calculated fingerprints in the store.
 
+.. note:: ``opp_repl`` is a separate Python package that is not part of INET. The ``INSTALL.md`` file of INET describes how to install it.
+
 Each test has one of these results: ``PASS``, ``FAIL`` or ``ERROR``.
 A test results in ``FAIL`` if the calculated fingerprint differs from the stored one.
 A test results in ``ERROR`` if there is an error during the simulation.

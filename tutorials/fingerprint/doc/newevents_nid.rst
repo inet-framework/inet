@@ -21,8 +21,8 @@ The fingerprint calculator has four new ingredients available:
 To use the new ingredients, add the following line to the ``General`` configuration:
 
 .. literalinclude:: ../omnetpp.ini
-   :start-at: General
-   :end-at: class
+   :start-at: fingerprintcalculator-class
+   :end-at: fingerprintcalculator-class
    :language: ini
 
 Now, the new and the default ingredients can be mixed.
