@@ -124,8 +124,9 @@ void TcpGenericServerApp::handleMessage(cMessage *msg)
             if (req == nullptr)
                 throw cRuntimeError("Received %s of TCP data without a GenericAppMsgReq region tag "
                         "at its front. GenericApp request/reply needs a transport that preserves "
-                        "region tags; it cannot run over TcpLwip or emulation, where application "
-                        "data crosses as raw bytes.", queue.getLength().str().c_str());
+                        "region tags; it cannot run over emulation, where application data "
+                        "crosses as raw bytes, or over TcpLwip with checksumMode = \"computed\" "
+                        "(a known defect).", queue.getLength().str().c_str());
             B requestLength = req->getRequestLength();
             if (queue.getLength() < requestLength)
                 break; // the whole request has not been received yet
