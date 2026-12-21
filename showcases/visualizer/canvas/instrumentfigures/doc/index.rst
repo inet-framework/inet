@@ -13,7 +13,7 @@ various gauges and meters.
 
 This showcase demonstrates the use of multiple instrument figures.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/instrumentfigures <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/instrumentfigures>`__
 
 About Instrument Figures

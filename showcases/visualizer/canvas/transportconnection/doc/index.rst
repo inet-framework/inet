@@ -12,7 +12,7 @@ different colors to allow differentiating between connections.
 In this showcase, we will present two example simulations that demonstrate the
 visualization of TCP connections.
 
-| Verified with INET version: ``3.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/transportconnection <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/transportconnection>`__
 
 About the visualizer

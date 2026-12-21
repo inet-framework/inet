@@ -7,7 +7,7 @@ Goals
 This showcase builds upon the previous one, :doc:`../../voip/doc/index`, and demonstrates how
 setting up the virtual network can be vastly simplified using Mininet.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/emulation/mininet <https://github.com/inet-framework/inet/tree/master/showcases/emulation/mininet>`__
 
 

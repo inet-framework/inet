@@ -13,7 +13,7 @@ The visualization can take the form of spectrums, spectrograms, and heatmaps rep
 spatial power density. This showcase demonstrates such visualizations with three example
 simulations.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/spectrum <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/spectrum>`__
 
 About the Visualizer

@@ -13,7 +13,7 @@ traffic in the form of polyline arrows along the path that fade as the traffic c
 The showcase contains four simulation models, each demonstrating different
 features of the network path activity visualizer.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/networkpathactivity <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/networkpathactivity>`__
 
 About the Visualizer
