@@ -7,7 +7,7 @@ Goals
 In this example we explore the channel utilization statistics of wired and wireless
 transmission mediums.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/measurement/utilization <https://github.com/inet-framework/inet/tree/master/showcases/measurement/utilization>`__
 
 The Model

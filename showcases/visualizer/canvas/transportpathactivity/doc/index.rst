@@ -14,7 +14,7 @@ This showcase contains two simulation models, each highlighting various aspects
 of the transport path activity visualizer, allowing for a comprehensive
 understanding of its features.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/transportpathactivity <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/transportpathactivity>`__
 
 About the Visualizer

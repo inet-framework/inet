@@ -25,7 +25,7 @@ Multiple Access with Collision Detection (CSMA/CD), running on the same wire,
 with the same hardware and the same traffic, switched by a single
 configuration line.
 
-| Verified with INET version: ``master``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/ethernet/tenbaset1s <https://github.com/inet-framework/inet/tree/master/showcases/ethernet/tenbaset1s>`__
 
 How PLCA Hands Out the Channel

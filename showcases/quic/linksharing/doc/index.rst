@@ -10,7 +10,7 @@ Congestion control is a critical component of transport protocols, responsible
 for detecting available network capacity and adjusting transmission rates to
 avoid overwhelming the network while maximizing throughput.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/quic/linksharing <https://github.com/inet-framework/inet/tree/master/showcases/quic/linksharing>`__
 
 About QUIC

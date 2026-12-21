@@ -10,7 +10,7 @@ This showcase demonstrates how to group packets into flows for the purpose of
 taking measurements on them, such as elapsed time, time spent in queues, or
 transmission time.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/measurement/flow <https://github.com/inet-framework/inet/tree/master/showcases/measurement/flow>`__
 
 The Model

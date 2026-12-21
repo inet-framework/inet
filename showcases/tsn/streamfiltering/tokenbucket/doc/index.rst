@@ -22,7 +22,7 @@ The scenario implements two clients: one generating excessive traffic and anothe
 generating normal traffic. We show how token bucket policing effectively
 limits the excessive traffic while allowing normal traffic to flow unimpeded.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/tsn/streamfiltering/tokenbucket <https://github.com/inet-framework/inet/tree/master/showcases/tsn/streamfiltering/tokenbucket>`__
 
 Background

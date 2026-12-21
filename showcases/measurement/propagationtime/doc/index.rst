@@ -7,7 +7,7 @@ Goals
 In this example, we explore the channel propagation time statistics for wired and
 wireless transmission media.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/measurement/propagationtime <https://github.com/inet-framework/inet/tree/master/showcases/measurement/propagationtime>`__
 
 The Model

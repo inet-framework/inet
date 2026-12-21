@@ -17,7 +17,7 @@ the floorplan and walls of an apartment.
 
 .. note:: This showcase requires OMNeT++ built with OSG enabled.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/osg/environment <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/osg/environment>`__
 
 About the visualizer

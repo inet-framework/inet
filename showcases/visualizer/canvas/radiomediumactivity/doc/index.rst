@@ -14,7 +14,7 @@ This showcase consists of three simulation models that demonstrate the
 features of the radio medium activity visualizer, increasing in complexity
 from one model to the next.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/radiomediumactivity <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/radiomediumactivity>`__
 
 About the visualizer

@@ -13,7 +13,7 @@ simulation, particularly when multiple visualizations are enabled.
 This showcase features four examples that illustrate how to customize lines,
 arrows, icons, fonts, and annotations.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/canvas/styling <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/canvas/styling>`__
 
 Customizing Lines and Arrows

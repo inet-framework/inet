@@ -15,7 +15,7 @@ simulations and how to customize their appearance.
 
 .. note:: This showcase requires OMNeT++ built with OSG enabled.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/visualizer/osg/networknode <https://github.com/inet-framework/inet/tree/master/showcases/visualizer/osg/networknode>`__
 
 About the Visualizer

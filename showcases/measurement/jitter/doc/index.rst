@@ -6,7 +6,7 @@ Goals
 
 In this example, we explore the various packet delay variation (also known as packet jitter) statistics of application modules.
 
-| Verified with INET version: ``4.6``
+| Verified with INET version: ``4.8``
 | Source files location: `inet/showcases/measurement/jitter <https://github.com/inet-framework/inet/tree/master/showcases/measurement/jitter>`__
 
 The Model
