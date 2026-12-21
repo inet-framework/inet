@@ -18,7 +18,7 @@ First, run the fingerprint tests with the ``tplx`` ingredients:
 .. code-block:: fp
 
   tutorials/fingerprint -c Ethernet for 0.2s FAIL (unexpected) (Fingerprint mismatch) calculated XXXX-XXXX/tplx (correct b7af-fca4/tplx)
-  tutorials/fingerprint -c Wifi for 5s FAIL (unexpected) (Fingerprint mismatch) calculated XXXX-XXXX/tplx (correct daf0-4199/tplx)
+  tutorials/fingerprint -c Wifi for 5s FAIL (unexpected) (Fingerprint mismatch) calculated XXXX-XXXX/tplx (correct 2093-4dd2/tplx)
 
 The tests fail because the stored values are from before the change.
 The model is validated, so the new values are correct. Record them in the store:

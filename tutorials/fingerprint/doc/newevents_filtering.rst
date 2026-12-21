@@ -65,7 +65,7 @@ We filter out the new self-message by its id:
 .. code-block:: bash
 
   $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=b7af-fca4/tplx --fingerprint-events='"not kind=~42"'
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=daf0-4199/tplx --fingerprint-events='"not kind=~42"'
+  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=2093-4dd2/tplx --fingerprint-events='"not kind=~42"'
 
 .. code-block:: fp
 
