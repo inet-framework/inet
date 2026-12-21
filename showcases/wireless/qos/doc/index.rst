@@ -251,7 +251,8 @@ some data points forming a horizontal line. Here is a relevant part of the plot,
 
 Some jitter data points of video form a horizontal line at about -0.82 ms. The video
 access category has a transmit opportunity (TXOP) limit of 3.008 ms, so when more than one
-video packet is waiting in the queue, the client sends them back to back in one TXOP.
+video packet is waiting in the queue, the client, and then the access point, send them
+back to back in one TXOP.
 Such a packet arrives about 0.18 ms after the previous one: the time of one data frame,
 two short interframe spaces (SIFS) and an acknowledgement (ACK). The two packets were
 generated about 1 ms apart, so their end-to-end delays differ by about
