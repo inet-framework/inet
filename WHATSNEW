@@ -17,8 +17,8 @@ corrected. The TCP model was reworked: it takes the defaults of the RFCs, has
 CUBIC, RACK-TLP, PRR, Accurate ECN and TCP Fast Open, and gains LinuxTcp, with
 the defaults of Linux, and LegacyTcp, with the old defaults. The IEEE 802.11
 model gains HT associations and HT40 channels, immediate Compressed Block Ack,
-TXOP protection and NAV as IEEE 802.11-2024 states, rate control for each
-receiver, and frames on the wire that follow the standard. Other highlights are
+new TXOP protection options and rate control for each receiver. The handling of
+the NAV and the encoding of the frames are corrected. Other highlights are
 IGMP and MLD that follow RFC 9776 and RFC 9777, IEEE 802.1ad provider bridging
 with S-tags and C-tags, radios with concurrent transmissions and receptions,
 path loss models with state for each link, Radiotap capture and a PCAPng block
@@ -218,17 +218,21 @@ Notable backward incompatible changes are the following:
    intervals. DCF and HCF select their rates from the negotiated MCS, channel
    width, guard interval and streams, with a fallback to legacy rates.
 
-   Association and reassociation are now transactions. The AP commits an
-   association, with its AID and HT state, only after the station acknowledged the
-   response, so an association whose response fails is not established. A station
-   whose reassociation fails returns to the channel of its old AP. The Beacons and
-   the Probe Responses of an AP advertise the primary channel and the HT operation
-   of the MIB. An associated station refreshes its HT state from the Beacons and
-   the Probe Responses of its AP, and it checks the state again after a change of
-   the channel or the band during the run. An AP refuses the association or
-   reassociation request of a station that is not authenticated with the status
-   unspecified failure, and it ignores a malformed request; before, it wrote the
-   reserved status 9, and a malformed request stopped the simulation. A
+   With full management, association and reassociation are now transactions. The
+   AP commits the association, with its AID and HT state, only after the station
+   acknowledges the response. If reassociation to another AP fails, the station
+   returns to the channel of its old AP. If reassociation to its own AP fails,
+   the station disassociates. The Beacons and the Probe Responses of an AP
+   advertise the primary channel and the HT operation of the MIB. An associated
+   station refreshes its HT state from the Beacons and the Probe Responses of
+   its AP, and it checks the state again after a change of the channel or the
+   band during the run. The AP checks authentication before it reads the body
+   of an association or reassociation request. For a station that is not
+   authenticated, the AP now refuses the request with the status unspecified
+   failure. Before, it sent a Deauthentication frame with reason code 9. For
+   an authenticated station, the AP ignores an incomplete or incorrectly
+   decoded request body. If the AP decodes the body but finds invalid HT
+   capabilities, it refuses the request with status 10 (SC_UNSUP_CAP). A
    reassociation to the same AP resets the old Block Ack agreements.
 
    The default HT operation uses 20 MHz channels. The dimensional packet radio can
@@ -236,46 +240,52 @@ Notable backward incompatible changes are the following:
    n modes, with the new Ieee80211Radio parameters bondedChannel, channelWidth and
    secondaryChannelOffset. A bonded AP advertises the width that it applies in HT
    Operation, a bonded HT40-capable station follows it, and an AP on a 40 MHz pair
-   can serve a 20 MHz station on the primary channel. ac interfaces stay at 20 MHz.
+   can serve a 20 MHz station on the primary channel.
    The IEEE 802.11 chapter of the User's Guide gives an example.
 
-   An A-MSDU now goes only to a peer whose HT capabilities are known, and its size
-   stays within the A-MSDU limit of HT. A configuration that sent A-MSDUs between
-   stations without HT sends each MSDU alone now. Ieee80211MgmtAdhoc has the new
-   parameters ibssBssid, ssid and beaconInterval: the QoS stations of a configured
-   20 MHz IBSS send capability beacons, so two HT hosts in ad hoc mode learn each
-   other and can send A-MSDUs. Set ibssBssid to the same locally administered
-   unicast address on each host; with the default "", the hosts send no beacons and
-   no A-MSDUs.
+   An A-MSDU now goes only to a peer whose HT capabilities are known. A
+   configuration that sent A-MSDUs between stations without HT sends each MSDU
+   alone now. In infrastructure mode, the aggregation policy sets the size
+   limit. The default maxAMsduSize of BasicMsduAggregationPolicy is 4065 bytes.
+   In a configured IBSS, HCF also limits the A-MSDU to 3839 bytes.
+
+   Ieee80211MgmtAdhoc has the new parameters ibssBssid, ssid and beaconInterval.
+   In a configured 20 MHz IBSS, QoS stations with HT send capability beacons,
+   so two HT hosts in ad hoc mode learn each other and can send A-MSDUs. Set
+   ibssBssid to the same locally administered unicast address on each host.
+   With the default "", the hosts send no beacons and no A-MSDUs.
 
    ac interfaces now use the HT capabilities and HT management together with VHT
    and legacy OFDM. The advertised and negotiated HT operation stays limited to 20
-   MHz and four spatial streams. The added HT modes can change the ACK and CTS
-   candidates and the steps of adaptive rate control. An ac AP needs a band with
-   standard channel conversion: the new band "5 GHz (mapped 20 MHz)" gives the
-   standard channels 36, 40, 44 and 48 for HT management, and the supplied ac
-   configurations now use it at 5180 MHz. This change of the frequency can change
-   propagation results and fingerprints. The band is not a complete model of a
-   regulatory domain. See the migration guide and the IEEE 802.11 chapter of the
-   User's Guide.
+   MHz and four spatial streams. Wider VHT modes use a single center frequency.
+   The added HT modes can change the ACK and CTS candidates and the steps of
+   adaptive rate control. An ac AP needs a band with standard channel
+   conversion: the new band "5 GHz (mapped 20 MHz)" gives the standard channels
+   36, 40, 44 and 48 for HT management, and the supplied ac configurations now
+   use it at 5180 MHz. This change of the frequency can change propagation
+   results and fingerprints. The band is not a complete model of a regulatory
+   domain. See the migration guide and the IEEE 802.11 chapter of the User's
+   Guide.
 
    The timing follows the standard more closely. With a short guard interval, HT
-   and VHT DATA symbols take 3.6 us, and HT-mixed and VHT round the whole DATA part
-   up to 4 us; before, each symbol took 4 us. The HT duration at 2.4 GHz includes
-   the signal extension of 6 us. HT counts its BCC encoders, and so its tail bits,
-   from the data rate with a long guard interval, and the rate of the HT and VHT
-   SIGNAL fields does not depend on the guard interval of the DATA. Response
-   deadlines and TXOP timing use the HT and VHT receive-start delay of 24 us;
-   before, a legacy mode at the start of a mixed mode set could give the timing. HT
-   Operation keeps the RIFS Mode, and the MIB permits RIFS under unprotected HT
+   and VHT DATA symbols take 3.6 us, and HT-mixed and VHT round the duration of
+   the whole DATA part up to a multiple of 4 us. Before, each symbol took 4 us.
+   The HT duration at 2.4 GHz includes the signal extension of 6 us. HT counts
+   its BCC encoders, and so its tail bits, from the data rate with a long guard
+   interval. The rate of the HT and VHT SIGNAL fields does not depend on the
+   guard interval of the DATA. The receive-start delay of HT and VHT is now
+   24 us instead of 33 us. The response timeouts use the receive-start delay
+   of the predicted response mode.
+
+   HT Operation keeps RIFS Mode, and the MIB permits RIFS under unprotected HT
    operation and clears the permission for VHT. Rx detects a permitted RIFS from
    local HT receptions with the same transmitter and receiver addresses, when the
    preceding frame needs no SIFS response, has signal extension evidence and the
    BSS permits RIFS at the start of the reception; non-QoS configurations give no
-   RIFS evidence. INET has no RIFS transmission scheduler. A sender estimates a
-   response from the HT capabilities of the recipient; before, it used the wrong
-   peer. These corrections can change airtime, response reservations, timeouts,
-   TXOP admission and simulation results.
+   RIFS evidence. INET has no RIFS transmission scheduler. A sender now takes
+   the HT capabilities of the recipient into account when it estimates the rate
+   of a response. These corrections can change airtime, response reservations,
+   timeouts, TXOP admission and simulation results.
 
    This change requires the modification of C++ code that implements IEEE 802.11
    modes or rate selection outside INET. IIeee80211Mode has eight new pure virtual
@@ -317,26 +327,30 @@ Notable backward incompatible changes are the following:
    recipient decides the buffer size, the inactivity timeout and the use of A-MSDU.
    HCF holds new DATA back during setup and recovery, and the wait for the response
    starts after the ACK of the request (addbaFailureTimeout, 100 ms by default).
-   Lifetime expiry, an RTS failure or an internal collision of the first DATA ends
-   an agreement, and after the final DATA the originator sends a DELBA, so a later
-   burst can need a new ADDBA exchange. Basic BAR selection is separate for each
+   HCF ends the agreement if the first DATA expires before transmission or if
+   an RTS failure or an internal collision makes it reach the retry limit.
+   After the transfer the originator sends a DELBA by default, so a later burst
+   can need a new ADDBA exchange. Basic BAR selection is separate for each
    peer and TID, so a BAR can come below the configured threshold. A retransmitted
    QoS DATA after failed Block Ack feedback has the Retry bit.
 
    A TXOP that opens with Basic Block Ack DATA now starts with RTS/CTS, also for a
-   frame below the RTS threshold, as IEEE Std 802.11-2012 section 9.21.3 requires;
-   the new QosRtsPolicy parameter requireRtsCtsForBasicBlockAckOpening, true by
-   default, is for experiments only. Basic Block Ack now requests its feedback
-   inside the TXOP. A DATA frame reserves the airtime of a due BAR and its reply
-   when they fit, also with a zero TXOP limit, and the BAR follows after SIFS; a
-   BAR that does not fit waits for a new channel access. New Hcf parameters control
+   frame below the RTS threshold. This protects the block as described in IEEE Std
+   802.11-2012 section 9.21.3. The new QosRtsPolicy parameter
+   requireRtsCtsForBasicBlockAckOpening, true by default, is for experiments only.
+   Basic Block Ack now requests its feedback inside the TXOP. A DATA frame
+   reserves the airtime of a due BAR and its reply when they fit, also with a zero
+   TXOP limit, and the BAR follows after SIFS; a BAR that does not fit waits for
+   a new channel access. New Hcf parameters control
    this: basicBlockAckReqRetryLimit (2 by default) is the number of times that an
-   unanswered BAR is sent again in a new TXOP before the DATA;
-   basicBlockAckReqMaxDelay (0 s) lets a partial batch collect more DATA before the
-   BAR; basicBlockAckIdleGrace (0 s) keeps a completed agreement for the next
-   burst; and basicBlockAckAirtimeUrgency (false), only with a positive
-   basicBlockAckReqMaxDelay, lets a ready fragment continue the TXOP when the
-   fragment and its feedback fit before the DATA expires.
+   unanswered BAR is sent again in a new TXOP before the DATA. A positive
+   basicBlockAckReqMaxDelay lets a partial batch collect more DATA before the
+   BAR. A positive basicBlockAckIdleGrace keeps the agreement for the next
+   burst after a transfer ends. Both default to 0 s, so there is no wait in
+   either case. With a positive basicBlockAckReqMaxDelay, the parameter
+   basicBlockAckAirtimeUrgency (false by default) lets a ready fragment
+   continue the TXOP when the fragment and its feedback fit before the DATA
+   expires.
 
    The recipient delivers complete units in the cyclic order of the sequence
    numbers, across gaps and window moves, and a Basic recipient counts all
@@ -363,26 +377,34 @@ Notable backward incompatible changes are the following:
 6. IEEE 802.11 channel access: TXOP protection, NAV, recovery and QoS DATA
    lifetime
 
-   HCF now keeps the exchanges of a TXOP inside its limit and its reservation.
-   Before each additional exchange, it checks the complete cost, with RTS/CTS, the
-   response and the interframe spaces: the exchange must be shorter than the rest
-   of the reservation (TXNAV), and with its leading SIFS it must fit into the rest
-   of a positive TXOP limit. A frame that does not fit waits for a new channel
-   access, without a retry increment. This holds with Block Ack support off and
-   with Basic Block Ack; active Compressed agreements have a check of their own.
-   The first exchange of a TXOP proceeds also when it is longer than the limit. A
-   zero limit permits one packet, and now also its successive fragments. Before,
+   Before each additional exchange of a TXOP, HCF now checks the complete cost,
+   with RTS/CTS, the response and the interframe spaces: the exchange must be
+   shorter than the rest of the reservation (TXNAV), and with its leading SIFS
+   it must fit into the rest of a positive TXOP limit. A frame that does not fit
+   waits for a new channel access, without a retry increment. This holds with
+   Block Ack support off and with Basic Block Ack; active Compressed agreements
+   have a check of their own.
+
+   The first exchange can exceed a positive TXOP limit. With Basic Block Ack,
+   HCF can refuse an opening exchange that does not fit. With a Compressed
+   agreement, if an A-MSDU does not fit, HCF tries the first MSDU alone. A zero
+   limit permits one packet, and now also its successive fragments. Before,
    TxopProcedure::getRemaining() gave the elapsed time, so HCF compared with the
    wrong value.
 
    The new TxopProcedure parameter protectionMechanism selects what a frame
    reserves. "single", the default, reserves the current exchange and at most one
-   successor. "multiple" reserves the rest of the TXOP: for example, a PPDU of 200
-   us in a TXOP of 1024 us advertises 824 us. With multiple protection, HCF expects
-   the slowest response of the local mode set and no propagation delay. The Hcf
+   successor. With "multiple" and a positive TXOP limit, HCF keeps the time
+   already reserved and extends the reservation for pending exchanges up to the
+   limit. For example, a PPDU of 200 us that opens a TXOP of 1024 us advertises
+   200 us if the exchanges, including the PPDU, need 400 us in all, and 824 us
+   if they fill the TXOP. With multiple protection, HCF assumes no propagation
+   delay by default. For ACK and CTS it can reserve time for the slowest reply
+   of the local mode set. With a positive TXOP limit and a non-HT BAR, HCF
+   budgets the immediate Basic Block Ack at the rate of the BAR. The Hcf
    parameters multipleProtectionResponseAirtimeBound,
    multipleProtectionResponseRoundTripTimeBound, zeroLimitFragmentRoundTripTime and
-   zeroLimitBasicBlockAckAirtimeBound give the values of a scenario instead. The
+   zeroLimitBasicBlockAckAirtimeBound set the bounds for a given scenario. The
    IEEE 802.11 chapter of the User's Guide explains the rules and the limits.
 
    CTS, ACK and Basic Block Ack responses keep their Duration fields, but they no
@@ -401,9 +423,11 @@ Notable backward incompatible changes are the following:
    module hcf.edca.mgmtAndNonQoSRecoveryProcedure moves below each edcaf[i]. The
    signal and the statistic contentionWindowChanged move from
    edcaf[i].recoveryProcedure to edcaf[i]: update the configuration, the signal
-   subscriptions and the result selectors. The retry counters of the frames are
-   separate for each receiver. An access category without a frame no longer takes
-   part in an internal collision.
+   subscriptions and the result selectors. The retry counters of individual
+   QoS DATA frames are now separate for each receiver. Management and non-QoS
+   DATA frames keep their retry counters by sequence number and fragment
+   number. An access category without a frame no longer takes part in an
+   internal collision.
 
    HCF discards QoS DATA when its lifetime expires, with Block Ack support on or
    off. The new parameter msduLifetime of each edcaf[i], 0.512 s by default, starts
@@ -430,47 +454,52 @@ Notable backward incompatible changes are the following:
    IRateControl C++ interface, which AarfRateControl and OnoeRateControl implement,
    therefore takes the MAC address of the receiver. A rate control outside INET
    does not compile until its getRate() takes the new argument; a model that only
-   configures a rate control is not affected. Group-addressed frames, which get no
-   acknowledgement and therefore no feedback, now take a mandatory rate. RTS and
-   the ordinary ACK and CTS take their rate by the legacy rules, an HT CTS answers
-   only an HT RTS when the peer meets the conditions, and a fallback takes only a
-   rate that both stations can use; before, a response could take an HT mode or a
-   rate that the peer did not advertise. A configured ACK or CTS mode applies also
-   to a frame from a generic PHY without a mode.
+   configures a rate control is not affected. Group-addressed frames get no
+   acknowledgement and therefore give no feedback to rate control. They now take
+   a mandatory rate unless a fixed rate applies. RTS and the ordinary ACK and
+   CTS take their rate by the legacy rules. An HT CTS answers only an HT RTS
+   when the peer meets the conditions. When the operational rates of the peer
+   are known, the fallback to a legacy rate takes a rate that both stations can
+   use. DCF also uses a configured ACK or CTS mode when a generic PHY delivers
+   a frame without a mode tag. HCF requires the mode tag.
 
    RateSelection and QosRateSelection have the new parameter
    dataFrameBitratePerReceiver, a map from the module path of a peer interface to a
    bitrate, which gives the rate of the unicast data frames for each peer. It is
    empty by default, and dataFrameBitrate, which gives one rate for the whole
    interface, does not change. The datarateChanged signal of the rate controls now
-   carries the name of the receiving station, and the new statistic
-   dataratePerStation records one data rate vector for each peer; the
-   datarateSelected signal of Dcf and Hcf carries it too. The aggregate
-   datarateChanged statistic records other values now: the rate control reports no
-   rate when the mode set changes, and it reports one when it first sees a station.
+   carries the name of the receiving host, or the MAC address if the host is
+   unknown. The new statistic dataratePerStation records one data rate vector
+   for each such name or address. Two interfaces of the same host share a
+   vector, although rate control keeps separate rates for their MAC addresses.
+   The datarateSelected signal of Dcf and Hcf carries the name or address only
+   for unicast DATA. The aggregate datarateChanged statistic records other
+   values now. The rate control reports no rate when the mode set changes, and
+   it reports one when it first sees a station.
 
    The Management Information Base (MIB) now stores the supported, basic and
    operational rate sets of the local station, of the BSS and of each peer, and a
-   rate set can be unknown or a known empty set. Full and simplified management
-   fill these records from the advertisements and the accepted associations, and
-   they clear them at a departure, at the loss of an association and at a stop. The
-   Beacons of the associated AP refresh the BSS and peer rates of a station. The
-   legacy rate records leave out the BSS membership selectors. The new signal
-   rateStateChanged reports a committed change of a rate, of the HT capabilities or
-   of the channel operation. Its value is true, without a details object, and a
-   listener queries the MIB for the new state. An equal update and an empty
-   teardown emit no signal, and a listener can install new peer state from the
-   callback of a teardown. The MIB commits related changes together, before one
-   notification, and the setters check a rate set before they commit it. Management
-   rejects rates that are not finite numbers, and a malformed rate element keeps
-   the committed records and emits no signal. The setters for one value keep their
-   behavior. The built-in rate selectors keep their behavior.
+   rate set can be unknown or a known empty set. Full management fills these
+   records from the advertisements and the accepted associations. Simplified
+   management takes the rates directly from the MIBs of the two stations. Both
+   clear the records at a departure, at the loss of an association and at a
+   stop. The Beacons of the associated AP refresh the BSS and peer rates of a
+   station. The legacy rate records leave out the BSS membership selectors. The
+   new signal rateStateChanged reports a committed change of a rate, of the HT
+   capabilities or of the channel operation. Its value is true, without a
+   details object, and a listener queries the MIB for the new state. An equal
+   update and an empty teardown emit no signal, and a listener can install new
+   peer state from the callback of a teardown. The MIB commits related changes
+   together, before one notification, and the setters check a rate set before
+   they commit it. Management rejects rates that are not finite numbers, and a
+   malformed rate element keeps the committed records and emits no signal. The
+   setters for one value keep their behavior.
 
    Ieee80211Mac has the new signal frameTransmissionOutcome and the new statistics
    frameTransmissionOutcome, frameAcked, frameRetryLimitReached and
    frameDroppedBeforeTx. DCF and HCF emit the signal for a management frame when it
    is acknowledged, when it reaches the retry limit, or when it is dropped from the
-   queue. The results of each IEEE 802.11 simulation have these statistics.
+   queue. The MAC records these statistics by default.
 
    These changes can change the statistical results of simulations with an adaptive
    rate control, where a station sends to several peers or sends group-addressed
@@ -479,29 +508,31 @@ Notable backward incompatible changes are the following:
    The rate state of the MIB, the frame outcome statistics and the rates of the
    control frames were contributed by Miguel González-López.
 
-8. IEEE 802.11 frames on the wire follow the standard
+8. IEEE 802.11 frames on the wire: corrections to the MAC and PHY headers
 
-   The IEEE 802.11 serializers now write and read the frames in the byte order and
-   the layout of the standard. The QoS Control field uses the standard bit
-   positions. Sequence Control and the numeric fields of management frames are
-   little-endian. The Timestamp of Beacons and Probe Responses is the TSF in
-   microseconds; before, it was the raw simulation time. The Association ID has its
-   marker bits on the wire, and the MIB allocates the AIDs. ADDBA and DELBA use the
+   The QoS Control field now uses the standard bit positions. Sequence Control
+   and the numeric fields of management frames are little-endian. Beacons and
+   Probe Responses keep their Timestamp. When none is given, the serializer
+   writes the simulation time in microseconds in place of the TSF timer value.
+   Before, it wrote the raw simulation time. The Association ID has its marker
+   bits on the wire, and the MIB allocates the AIDs. ADDBA and DELBA use the
    standard parameter set layout. The A-MPDU delimiter keeps all 12 bits of the
    length and has a real CRC, and a delimiter with errors is marked incorrect.
-   A-MSDU construction fills the transmitter address and the outer BSSID. The Block
-   Ack Request is 20 bytes without the FCS; before, it was 38 bytes. The BA Control
-   field is little-endian, so a Compressed Block Ack is no longer read as Basic.
+   A-MSDU construction fills the transmitter address and the outer BSSID. The
+   Block Ack Request is 20 bytes without the FCS; before, it was 38 bytes. The
+   BA Control field is little-endian, so a Compressed Block Ack is no longer
+   read as Basic.
 
-   The PHY layer writes the legacy PHY headers (FHSS, DSSS and IR), the HT-SIG
-   field and the SIGNAL field of the layered OFDM model on the wire. The DSSS
+   The PHY layer writes the FHSS and DSSS PHY headers, the HT-SIG field and
+   the SIGNAL field of the layered OFDM model on the wire. The DSSS
    header carries the rate and the transmission time in microseconds, with the
    length extension bit at 11 Mbit/s, and the FHSS header carries the PSDU length
    and the rate; both carry a CRC of the header. Before, the DSSS header had no
    CRC, and its LENGTH was the count of octets. OFDM radios generate and check the
    SIGNAL parity and refuse undefined RATE codes, also in noncompliant operation.
-   HR/DSSS and ERP transmissions carry their own PHY protocol identities, and VHT
-   transmissions carry the VHT PHY header; before, they carried the HT header.
+   HR/DSSS and ERP transmissions carry their own PHY protocol identities. VHT
+   transmissions now carry an Ieee80211VhtPhyHeader instead of an
+   Ieee80211HtPhyHeader. The VHT header fields are not yet serialized.
 
    Management frames keep more of their content. The model has the eosp bit of the
    data header, the Capability Information, the Listen Interval, all subfields of
@@ -805,8 +836,9 @@ Notable backward incompatible changes are the following:
    the start of the first transmission attempt of a frame to the start of the
    attempt that succeeds; EthernetPlca records a statistic of the same name, so the
    medium access delay of a 10BASE-T1S link can be compared with and without PLCA.
-   packetDropRetryLimitReached counts the frames that the MAC drops after 16
-   colliding attempts, as the IEEE 802.11, IEEE 802.15.4 and CsmaCaMac MACs do.
+   packetDropRetryLimitReached counts the frames that EthernetCsmaMac drops
+   after 16 colliding attempts. The IEEE 802.11, IEEE 802.15.4 and CsmaCaMac
+   MACs have a statistic of the same name for their own retry limits.
    Both statistics are in the results of each simulation with EthernetCsmaMac, also
    with EthernetPlcaInterface.
 
@@ -1360,13 +1392,13 @@ Notable backward incompatible changes are the following:
    A PcapRecorder with the helper
    inet::physicallayer::Ieee80211RadiotapPcapRecorderHelper writes IEEE 802.11
    frames as Radiotap records (link type 127), the format of Linux monitor mode.
-   Wireshark then shows the data rate or the HT or VHT MCS, the channel frequency,
-   the transmit power of a sent frame, and the signal power, the noise and the
-   start time of a received frame. A frame that the receiver could not decode has
-   the "bad FCS" flag. The noise is the signal power divided by the minimum SNIR,
-   so it includes the interference. Without the helper, the records stay plain
-   802.11 records (link type 105). The PCAP recording showcase has a Radiotap
-   configuration:
+   Wireshark then shows, when available, the data rate or the HT or VHT MCS, the
+   channel frequency, the transmit power of a sent frame, and the signal power,
+   the noise and the start time of a received frame. A recorded frame with bit
+   errors has the "bad FCS" flag. The noise is the signal power divided by the
+   minimum SNIR, so it includes interference. Without the helper, the records
+   stay plain 802.11 records (link type 105). The PCAP recording showcase has a
+   Radiotap configuration:
 
      *.host1.pcapRecorder[0].helpers = "inet::physicallayer::Ieee80211RadiotapPcapRecorderHelper"
 
@@ -1506,20 +1538,22 @@ Notable backward incompatible changes are the following:
    infinite ssthresh is inf. The vector unacked has more samples in a SACK
    recovery.
 
-   IEEE 802.11: each simulation with IEEE 802.11 can change. The frames on the wire
-   follow the standard; HCF follows the rules of IEEE 802.11-2024 for TXOP
-   protection, NAV, contention, recovery, Block Ack and the lifetime of QoS DATA;
-   HT and VHT frames with a short guard interval are shorter; the receive start
-   delay of legacy OFDM, which moves the timeouts of the responses, and the rates
-   of RTS, ACK and CTS follow the standard; an A-MSDU goes only to an HT peer; the
-   HT associations and the rate control per receiver change the selected rates. The
-   carrier of the "5 GHz" band moves by 2.5 MHz, which changes the SNIR a little
-   but no fingerprint of INET, and the ac configurations move to 5180 MHz. The new
-   default maxTransmissionDuration of Ieee80211RadioMedium (35 ms) moves the event
-   fingerprints (tplx) of 215 runs, but not their trajectories. The charts of the
-   QoS, fragmentation and aggregation showcases change for HCF; DCF does not
-   change. The duplicate-drop statistics of Block Ack configurations count more
-   retries.
+   IEEE 802.11: the encoding of the frames changes. HCF changes the protection
+   of a TXOP, the handling of the NAV, contention, recovery, Block Ack and the
+   lifetime of QoS DATA. HT and VHT frames with a short guard interval can be
+   shorter. The receive start delay of legacy OFDM changes the response
+   timeouts. The rates of RTS, ACK and CTS can change, and an A-MSDU goes only
+   to an HT peer. HT associations and rate control per receiver change the
+   selected rates. The carrier of the "5 GHz" band moves by 2.5 MHz. In the
+   tests of INET this changed the SNIR a little but no fingerprint. The ac
+   configurations move to 5180 MHz. The new default maxTransmissionDuration of
+   Ieee80211RadioMedium (35 ms) changed the event fingerprints (tplx) of 215
+   test runs but left their link-layer and network-layer trajectories unchanged.
+   The HCF charts of the QoS, fragmentation and aggregation showcases change.
+   The new OFDM receive start delay also changes the DCF results of the QoS
+   and fragmentation showcases, including the delay, jitter and throughput
+   charts of NonQos in the QoS showcase. The duplicate-drop statistics of
+   Block Ack configurations count more retries.
 
    IPv6, IGMP, MLD, Mobile IPv6 and PMIPv6: most IPv6 datagrams have the hop limit
    64. Neighbor Discovery answers each Router Solicitation, sends the first Router
@@ -1893,16 +1927,17 @@ Notable bug fixes are the following:
 
    Ieee80211CompliantBands::band5GHz placed the channel centers 2.5 MHz off the 5
    MHz grid of IEEE 802.11. Channel i now has its center at 5000 + 5 * (i + 1) MHz,
-   as IEEE Std 802.11-2024 Equation (17-27) states. Simulations with the "5 GHz"
-   band have a carrier 2.5 MHz higher, with a little more path loss and a little
-   less SNIR.
+   as IEEE Std 802.11-2024 Equation (17-27) states. The carrier of the "5 GHz"
+   band is 2.5 MHz higher. In showcases/wireless/multiradio and
+   examples/wireless/nic the minimum SNIR decreased a little.
 
    The default maxTransmissionDuration of MediumLimitCache (10 ms) was shorter than
    a full-size frame at the DSSS rate of 1 Mbit/s, so a simulation stopped with
    "Maximum transmission duration is exceeded" when rate control went down to 1
-   Mbit/s. Ieee80211RadioMedium now sets it to 35 ms. The timer that removes old
-   transmissions fires 25 ms later, which changes the event fingerprints (tplx) of
-   215 runs, but not their link-layer and network-layer trajectories.
+   Mbit/s. Ieee80211RadioMedium now sets it to 35 ms. With the default setting
+   transmissionPurgeMode = "timer", the timer that removes old transmissions
+   fires 25 ms later. This changed the event fingerprints (tplx) of 215 test
+   runs but left their link-layer and network-layer trajectories unchanged.
 
    The HT mode factory now includes the band and the preamble format in its cache
    key, so a request for 5 GHz after an equivalent request for 2.4 GHz gets the
@@ -1930,9 +1965,9 @@ Notable bug fixes are the following:
    when another frame is ready for a later TXOP.
 
    The size limit of an A-MSDU counts the padding between the subframes, so a
-   packet that would exceed the limit stays in the queue. A receiver reassembles
-   the fragments of each multicast group apart; before, it could combine the
-   fragments of two groups after a loss.
+   packet that would exceed the limit stays in the queue. A receiver now
+   reassembles fragmented QoS DATA separately for each multicast group.
+   Before, it could combine the fragments of two groups after a loss.
 
    The receive start delay of legacy OFDM now scales with the channel width, HT-SIG
    and VHT-SIG-A take 48 coded data subcarriers, and the six tail bits of BCC DATA
