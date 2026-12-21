@@ -22,10 +22,11 @@ namespace inet;
 //
 // This is MODEL metadata, not real wire data. It is attached to the byte region
 // of the (opaque) request payload, so it rides along end-to-end over any
-// transport that preserves region tags -- the INET Tcp module and ordinary
-// links, even when the packet is serialized on the wire. It is deliberately
-// NOT serializable: over a byte-accurate transport (~TcpLwip, emulation) the
-// data crosses as raw octets and the tag is lost, at which point
+// transport that preserves region tags -- the INET Tcp module, ~TcpLwip between
+// simulated endpoints, and ordinary links, even when the packet is serialized
+// on the wire. (~TcpLwip with checksumMode = "computed" loses the tag: a known
+// defect of its receive cache.) It is deliberately NOT serializable: over
+// emulation the data crosses as raw octets and the tag is lost, at which point
 // ~TcpGenericServerApp raises an error -- request/reply control instructions
 // have no on-the-wire representation and must not be faked into bytes.
 //
