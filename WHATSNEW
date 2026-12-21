@@ -26,6 +26,16 @@ API, vector recovery for IEEE 802.1CB, and queueing modules whose queries do not
 change their state. The tests and the Python tools of INET now run with
 opp_repl, and the documentation website is built from the repository.
 
+TCP got most of this testing. More than 1100 tests check it: protocol tests
+derived from the RFCs, tests of its parameters, module and unit tests, and about
+300 packetdrill scripts from the Linux kernel and the packetdrill project, which
+check LinuxTcp against the behavior of Linux. The other tests were reviewed one
+by one against the RFC, paper or Linux source that they cite, and the 58 defects
+of the model that came up were repaired. LegacyTcp and TcpLwip were not part of
+this review. The CI runs these tests before a change of the code lands. The file
+doc/project/evidence/model/tcp/state.md lists what is verified, the known
+defects, and the differences from the RFCs and from Linux.
+
 Many of these changes alter simulation results on purpose. The entry "Simulation
 results that change, and why" lists the models whose results change, and the
 reasons. The changes that need a change of a model or of C++ code are backward
