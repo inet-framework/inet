@@ -18,8 +18,8 @@ inet_repository = "https://github.com/inet-framework/inet.git"
 media_repository = "https://github.com/inet-framework/media.git"
 
 [[version]]
-label = "4.7"
-ref = "v4.7.0"
+label = "4.8"
+ref = "v4.8.0"
 latest = true
 
 [[version]]
