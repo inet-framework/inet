@@ -158,6 +158,17 @@ class GateTest(unittest.TestCase):
         self.commit("doc: change: a word of the guide")
         self.assert_trivial(self.check())
 
+    def test_the_release_notes_are_trivial(self):
+        section = "Recent changes\n==============\n\nINET-4.8 (unreleased)\n---------------------\n\n"
+        self.write("WHATSNEW", section + "The text.\n")
+        self.commit("doc: change: the release notes")
+        self.write("WHATSNEW", section + "The better text.\n")
+        self.commit("doc: change: the text of the release notes")
+        self.assert_trivial(self.check())
+        self.write("doc/WHATSNEW", "Another file.\n")
+        self.commit("doc: change: another file")
+        self.assert_not_trivial(self.check(), "doc/WHATSNEW: not a document, and not a C++ or NED file")
+
     def test_a_comment_of_a_source_file_is_trivial(self):
         self.write("src/inet/a/A.cc", CODE.replace("start value", "first value"))
         self.commit("src: change: a word of a comment", "Change: src | behavior.change | -")

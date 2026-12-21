@@ -4,8 +4,9 @@
 A trivial change can go to master with no pull request (PR-LAND-WAYS). The gate looks at the commits from the
 merge base of BASE and HEAD to HEAD:
 
-  files     each changed file is trivial: a change of an .rst or .md file, or a change of a .cc, .h or .ned
-            file that changes only comments and keeps the line number of each line of code. Never trivial:
+  files     each changed file is trivial: a change of an .rst or .md file or of WHATSNEW, or a change of a
+            .cc, .h or .ned file that changes only comments and keeps the line number of each line of
+            code. Never trivial:
             a file under .github/, _scripts/, doc/project/enforcement/ or tests/, a .txt, .ini or .msg
             file, a document with a seal unit, the seal registry, a sealed source path, a new, removed or
             renamed C++ or NED file, and a change of the file mode
@@ -38,6 +39,8 @@ RULES = "doc/project/rule/pull-request.md"
 NEVER_FOLDERS = (".github/", "_scripts/", "doc/project/enforcement/", "tests/")
 NEVER_SUFFIXES = (".txt", ".ini", ".msg")
 DOCUMENT_SUFFIXES = (".rst", ".md")
+# a document without a suffix; no simulation and no test reads it
+DOCUMENT_FILES = ("WHATSNEW",)
 CODE_SUFFIXES = {".cc": "c++", ".h": "c++", ".ned": "ned"}
 SEAL_REGISTRY = ("doc/project/audit/seal-list.md",)
 # the header of a document under doc/project, as check_seals.py reads it
@@ -236,7 +239,7 @@ def file_verdict(base, head, old_mode, new_mode, status, path):
     modes = {m for m in (old_mode, new_mode) if m != "000000"}
     if not modes <= set(REGULAR_MODES) or len(modes) > 1:
         return False, f"a change of the file mode ({old_mode} to {new_mode})"
-    if suffix in DOCUMENT_SUFFIXES:
+    if suffix in DOCUMENT_SUFFIXES or path in DOCUMENT_FILES:
         if path.startswith("doc/project/") and suffix == ".md":
             units = {u for u in (seal_unit(base, path), seal_unit(head, path)) if u is not None}
             if any(u != "none" for u in units):
