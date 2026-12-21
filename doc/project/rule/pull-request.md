@@ -498,7 +498,7 @@ A maintainer or an admin pushes a trivial change ([PR-LAND-TRIVIAL](#pr-land-tri
 
 **A trivial change needs no pull request: the push check decides, and the same commit then goes to `master`**
 
-A change is trivial when each changed file is trivial, when no commit has a pin trailer, because a pin trailer moves a baseline at the landing, and when the gates of the pull-request audit pass, without the description. A trivial file is an `.rst` or `.md` document without a seal unit, or a `.cc`, `.h` or `.ned` file whose change touches only comments and keeps each line of code on its line: `__LINE__` reaches the outputs that the module and protocol tests compare. Never trivial:
+A change is trivial when each changed file is trivial, when no commit has a pin trailer, because a pin trailer moves a baseline at the landing, and when the gates of the pull-request audit pass, without the description. A trivial file is an `.rst` or `.md` document without a seal unit, the release notes `WHATSNEW`, or a `.cc`, `.h` or `.ned` file whose change touches only comments and keeps each line of code on its line: `__LINE__` reaches the outputs that the module and protocol tests compare. Never trivial:
 
 - a file under `.github/`, `_scripts/`, `doc/project/enforcement/` or `tests/`;
 - a `.txt` file, because simulations read some of them, an `.ini` file, because its comments can hold test keys such as `#expected-result`, and a `.msg` file, because it generates C++ code;
