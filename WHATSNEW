@@ -144,7 +144,7 @@ Notable backward incompatible changes are the following:
    names stay as deprecated aliases in this release. A TCP algorithm outside INET
    needs more than the rename: it must be written against ITcpCongestionControl and
    ITcpRecovery, because the split moved much of the protected interface that a
-   flavour overrides.
+   flavour overrides. See the migration guide.
 
 2. The algorithm of a TCP connection is its submodule
 
@@ -460,15 +460,16 @@ Notable backward incompatible changes are the following:
    the feedback of all peers gave one rate. The getRate() method of the
    IRateControl C++ interface, which AarfRateControl and OnoeRateControl implement,
    therefore takes the MAC address of the receiver. A rate control outside INET
-   does not compile until its getRate() takes the new argument; a model that only
-   configures a rate control is not affected. Group-addressed frames get no
-   acknowledgement and therefore give no feedback to rate control. They now take
-   a mandatory rate unless a fixed rate applies. RTS and the ordinary ACK and
-   CTS take their rate by the legacy rules. An HT CTS answers only an HT RTS
-   when the peer meets the conditions. When the operational rates of the peer
-   are known, the fallback to a legacy rate takes a rate that both stations can
-   use. DCF also uses a configured ACK or CTS mode when a generic PHY delivers
-   a frame without a mode tag. HCF requires the mode tag.
+   does not compile until its getRate() takes the new argument, and RateControlBase
+   keeps no current mode for its subclasses; see the migration guide. A model that
+   only configures a rate control is not affected. Group-addressed frames get no
+   acknowledgement and therefore give no feedback to rate control. They now take a
+   mandatory rate unless a fixed rate applies. RTS and the ordinary ACK and CTS
+   take their rate by the legacy rules. An HT CTS answers only an HT RTS when the
+   peer meets the conditions. When the operational rates of the peer are known, the
+   fallback to a legacy rate takes a rate that both stations can use. DCF also uses
+   a configured ACK or CTS mode when a generic PHY delivers a frame without a mode
+   tag. HCF requires the mode tag.
 
    RateSelection and QosRateSelection have the new parameter
    dataFrameBitratePerReceiver, a map from the module path of a peer interface to a
@@ -737,13 +738,14 @@ Notable backward incompatible changes are the following:
 
    IPv6 fills in three length fields that it left wrong. A Packet Too Big message
    carries the MTU of the outgoing interface, as RFC 4443 section 3.2 requires;
-   before, it carried 0. Icmpv6::sendErrorMessage() therefore takes the MTU, which
-   changes the C++ code of its callers outside INET. Each fragment of a fragmented
-   datagram carries its own Payload Length; before, it carried that of the whole
-   datagram. Reassembly writes the Payload Length of the reassembled datagram, as
-   RFC 8200 section 3 requires; before, a reassembled datagram was cut silently to
-   the length of its first fragment, or the run stopped, and an atomic fragment
-   also stopped the run.
+   before, it carried 0. Icmpv6::sendErrorMessage() therefore has the MTU as a new
+   argument with the default 0, so a caller outside INET that sends a Packet Too
+   Big message must give it (see the migration guide). Each fragment of a
+   fragmented datagram carries its own Payload Length; before, it carried that of
+   the whole datagram. Reassembly writes the Payload Length of the reassembled
+   datagram, as RFC 8200 section 3 requires; before, a reassembled datagram was cut
+   silently to the length of its first fragment, or the run stopped, and an atomic
+   fragment also stopped the run.
 
    When an interface goes down or loses its carrier, Ipv6RoutingTable now keeps the
    static (MANUAL) and the own advertised prefix (OWN_ADV_PREFIX) routes of the
@@ -1156,7 +1158,7 @@ Notable backward incompatible changes are the following:
 
    This change requires the modification of C++ code that creates or reads
    GenericAppMsg: use the GenericAppMsgReq tag instead. GenericAppMsgSerializer is
-   removed.
+   removed. See the migration guide.
 
    TcpLwip now supports the node lifecycle. A shutdown, a crash or a restart
    deletes its connections and creates the lwIP stack again; before, each of these
@@ -1174,7 +1176,7 @@ Notable backward incompatible changes are the following:
    RTPAVProfileSampleBasedAudioSender and RTPAVProfileSampleBasedAudioReceiver are
    removed. They never compiled, and RtpProfile could not find them, so a session
    with payload type 10 never worked. A NED file that names one of them now fails
-   at load. The examples use payload type 32.
+   at load. The examples use payload type 32. See the migration guide.
 
 23. Radio and radio medium: concurrent signals, the path loss of a reception,
     and the SNIR of an interval
@@ -1244,8 +1246,8 @@ Notable backward incompatible changes are the following:
    endTransmission() and abortTransmission() take the transmission timer, and
    abandonAttemptedReceptions() replaces a reset of receptionTimer. A subclass that
    calls or overrides RadioMedium::removeNonInterferingTransmissions() must call
-   scheduleRemoveNonInterferingTransmissionsTimer() itself. See the migration guide
-   for the SNIR.
+   scheduleRemoveNonInterferingTransmissionsTimer() itself. See the migration
+   guide.
 
 24. Queueing: a query does not change the state of a module, and a sink can pull
     the packet that it accepts
@@ -1331,13 +1333,14 @@ Notable backward incompatible changes are the following:
    counter. The new example examples/protocolelement/reliablemesh builds a reliable
    multi-hop wireless transfer only from protocol elements.
 
-   Forwarding no longer has a fixed next-hop table. Its new parameters address,
-   routes ("destination nextHop [interface]" entries, separated by ";") and
+   Forwarding no longer has a fixed next-hop table. Its new parameters routes
+   ("destination nextHop [interface]" entries, separated by ";") and
    interfaceTableModule give the routes, and it requests the next hop and the
    interface with NextHopAddressReq and InterfaceReq. It no longer makes a
-   destination MAC address from the next-hop address, and it drops a packet without
-   a route with NO_ROUTE_FOUND; before, it delivered such a packet locally. A chain
-   that used the old behavior needs NextHopMacResolver.
+   destination MAC address from the next-hop address. It delivers locally only a
+   packet for its address, and it drops a packet without a route with
+   NO_ROUTE_FOUND; before, it delivered such a packet locally. A chain that used
+   the old behavior needs NextHopMacResolver. See the migration guide.
 
    Many elements could not run before. Thirteen elements, for example
    SendWithAcknowledge, ReceiveWithProtocol and SendToMacAddress, could not be
@@ -1392,7 +1395,7 @@ Notable backward incompatible changes are the following:
    This change requires the modification of C++ code that implements
    IInterfaceTable outside INET. IInterfaceRegistrationListener has the new method
    handleUnregisterInterface() with an empty default body, so other listeners
-   compile as before.
+   compile as before. See the migration guide.
 
 27. PCAP and PCAPng: Radiotap records, the PCAPng block API, and correct records
 
