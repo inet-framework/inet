@@ -164,8 +164,8 @@ Block acks are enabled:
 
 We set the TXOP protection mechanism to multiple. With the default single protection, INET puts
 only the block acked small frames together in a TXOP, and a large frame gets a TXOP of its own.
-In multiple protection mode, each frame exchange reserves the channel only for itself, so small
-and large frames can share a TXOP.
+In multiple protection mode, each frame reserves the channel for the rest of the TXOP, and INET
+puts small and large frames in the same TXOP.
 
 By default, INET starts a TXOP that begins with a block acked data frame with an RTS/CTS exchange,
 as the standard requires. To focus on the frame exchanges inside a TXOP, not on protection, we
