@@ -9,8 +9,8 @@ INET-4.8.x (in development)
 
 .. include-files:: development/*.rst
 
-INET-4.8 (unreleased) — feature release
----------------------------------------
+INET-4.8 (December 2026) — feature release
+------------------------------------------
 
 .. include-files:: 4.8/*.rst
 

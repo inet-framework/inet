@@ -7,8 +7,8 @@ INET-4.8.x (in development)
 The entries of this version are files in doc/whatsnew/ until the release. To see
 them as one text, run doc/project/enforcement/whatsnew.py preview.
 
-INET-4.8 (unreleased) — feature release
----------------------------------------
+INET-4.8 (December 2026) — feature release
+------------------------------------------
 
 This is a new feature release in the INET 4.x branch. Its central theme is
 conformance to the standards: the protocol models were measured against the RFCs
