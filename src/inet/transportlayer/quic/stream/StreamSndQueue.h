@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class StreamSndQueue {
+class INET_API StreamSndQueue {
 public:
     class Region {
     public:

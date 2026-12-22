@@ -182,7 +182,7 @@ class INET_API Ospfv2Interface : public cObject
     Ospfv2Area *getArea() { return parentArea; }
     const Ospfv2Area *getArea() const { return parentArea; }
 
-    friend std::ostream& operator<<(std::ostream& stream, const Ospfv2Interface& intf);
+    friend INET_API std::ostream& operator<<(std::ostream& stream, const Ospfv2Interface& intf);
     std::string getNeighbors();
 
     size_t getNeighboringRoutersArraySize() const { return neighboringRouters.size(); }

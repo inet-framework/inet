@@ -169,12 +169,12 @@ inline std::ostream& operator<<(std::ostream& os, const IPsecRule& e)
     return os << e.str();
 }
 
-extern Enum<IPsecRule::Direction> directionEnum;
-extern Enum<IPsecRule::Action> actionEnum;
-extern Enum<IPsecRule::Protection> protectionEnum;
-extern Enum<IPsecRule::EspMode> espModeEnum;
-extern Enum<IPsecRule::EncryptionAlg> encryptionAlgEnum;
-extern Enum<IPsecRule::AuthenticationAlg> authenticationAlgEnum;
+extern INET_API Enum<IPsecRule::Direction> directionEnum;
+extern INET_API Enum<IPsecRule::Action> actionEnum;
+extern INET_API Enum<IPsecRule::Protection> protectionEnum;
+extern INET_API Enum<IPsecRule::EspMode> espModeEnum;
+extern INET_API Enum<IPsecRule::EncryptionAlg> encryptionAlgEnum;
+extern INET_API Enum<IPsecRule::AuthenticationAlg> authenticationAlgEnum;
 
 }  // namespace ipsec
 }  // namespace inet

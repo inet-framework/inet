@@ -24,7 +24,7 @@ class Connection;
 class StreamRcvQueue;
 
 // TODO: Split into SendStream and ReceiveStream?
-class Stream {
+class INET_API Stream {
 public:
     Stream(uint64_t id, Connection *connection, Statistics *connStats);
     virtual ~Stream();

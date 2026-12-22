@@ -12,7 +12,7 @@
 namespace inet {
 namespace quic {
 
-class HandshakeConnectionState: public ConnectionState {
+class INET_API HandshakeConnectionState: public ConnectionState {
 public:
     HandshakeConnectionState(Connection *context) : ConnectionState(context) {
         name = "Handshake";

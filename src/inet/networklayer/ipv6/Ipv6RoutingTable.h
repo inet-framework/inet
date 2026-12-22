@@ -64,7 +64,7 @@ class INET_API Ipv6RoutingTable : public SimpleModule, public IRoutingTable, pro
         simtime_t expiryTime;
         // more destination specific data may be added here, e.g. path MTU
     };
-    friend std::ostream& operator<<(std::ostream& os, const DestCacheEntry& e);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const DestCacheEntry& e);
     typedef std::map<Ipv6Address, DestCacheEntry> DestCache;
     DestCache destCache;
 

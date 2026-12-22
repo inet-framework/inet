@@ -75,7 +75,7 @@ class INET_API PimNeighborTable : public SimpleModule
   protected:
     typedef std::vector<PimNeighbor *> PimNeighborVector;
     typedef std::map<int, PimNeighborVector> InterfaceToNeighborsMap;
-    friend std::ostream& operator<<(std::ostream& os, const PimNeighborVector& v);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const PimNeighborVector& v);
 
     // contains at most one neighbor with a given (ie,address)
     InterfaceToNeighborsMap neighbors;

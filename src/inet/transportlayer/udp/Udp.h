@@ -93,7 +93,7 @@ class INET_API Udp : public TransportProtocolBase
         void deleteMulticastMembership(MulticastMembership *membership);
     };
 
-    friend std::ostream& operator<<(std::ostream& os, const Udp::SockDesc& sd);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const Udp::SockDesc& sd);
 
     typedef std::list<SockDesc *> SockDescList; // might contain duplicated local addresses if their reuseAddr flag is set
     typedef std::map<int, SockDesc *> SocketsByIdMap;

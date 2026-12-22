@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class QuicStreamFrame: public QuicFrame {
+class INET_API QuicStreamFrame: public QuicFrame {
 public:
     QuicStreamFrame(Stream *stream);
     virtual ~QuicStreamFrame();

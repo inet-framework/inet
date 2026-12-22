@@ -146,8 +146,8 @@ extern INET_API simsignal_t // admin
 /**
  * Utility function
  */
-void printSignalBanner(simsignal_t signalID, const cObject *obj, const cObject *details);
-void printSignalBanner(simsignal_t signalID, intval_t value, const cObject *details);
+INET_API void printSignalBanner(simsignal_t signalID, const cObject *obj, const cObject *details);
+INET_API void printSignalBanner(simsignal_t signalID, intval_t value, const cObject *details);
 
 } // namespace inet
 

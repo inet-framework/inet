@@ -31,7 +31,7 @@ av_always_inline std::string av_err2string(int errnum) {
 
 namespace inet {
 
-void inet_av_log(void *avcontext, int level, const char *format, va_list va);
+INET_API void inet_av_log(void *avcontext, int level, const char *format, va_list va);
 
 /**
  * Records audio into a file.

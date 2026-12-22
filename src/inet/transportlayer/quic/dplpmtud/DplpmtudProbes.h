@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudProbes : public std::map<int, DplpmtudProbe *> {
+class INET_API DplpmtudProbes : public std::map<int, DplpmtudProbe *> {
 public:
     DplpmtudProbes();
     virtual ~DplpmtudProbes();

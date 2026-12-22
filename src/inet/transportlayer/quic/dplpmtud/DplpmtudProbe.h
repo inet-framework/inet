@@ -8,6 +8,8 @@
 #ifndef INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDPROBE_H_
 #define INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDPROBE_H_
 
+#include "inet/common/INETDefs.h"
+
 #include <string>
 #include <sstream>
 #include <omnetpp/simtime.h>
@@ -17,7 +19,7 @@ namespace quic {
 
 using namespace omnetpp;
 
-class DplpmtudProbe {
+class INET_API DplpmtudProbe {
 public:
     DplpmtudProbe(int probeSize, SimTime timeSent, int probeCount);
     virtual ~DplpmtudProbe();

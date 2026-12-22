@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class EstablishedConnectionState: public ConnectionState {
+class INET_API EstablishedConnectionState: public ConnectionState {
 public:
     EstablishedConnectionState(Connection *context) : ConnectionState(context) {
         name = "Established";

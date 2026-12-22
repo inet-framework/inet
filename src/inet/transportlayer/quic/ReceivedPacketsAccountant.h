@@ -24,7 +24,7 @@ public:
     uint64_t lastMissing;
 };
 
-class ReceivedPacketsAccountant {
+class INET_API ReceivedPacketsAccountant {
 public:
     ReceivedPacketsAccountant(Timer *ackDelayTimer, TransportParameters *transportParameter);
     virtual ~ReceivedPacketsAccountant();

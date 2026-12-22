@@ -23,7 +23,7 @@ class INET_API Ieee8022LlcSocketTable : public SimpleModule
         int localSap = -1;
         int remoteSap = -1;
 
-        friend std::ostream& operator<<(std::ostream& o, const Socket& t);
+        friend INET_API std::ostream& operator<<(std::ostream& o, const Socket& t);
 
         Socket(int socketId) : socketId(socketId) {}
     };

@@ -69,7 +69,7 @@ class INET_API SocketMap
     void addWatch();
 };
 
-std::ostream& operator<<(std::ostream& out, const ISocket& entry);
+INET_API std::ostream& operator<<(std::ostream& out, const ISocket& entry);
 
 } // namespace inet
 

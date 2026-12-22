@@ -11,7 +11,7 @@ import inet.networklayer.ipv6.Ipv6ExtensionHeaders;
 namespace inet;
 
 cplusplus {{
-std::ostream& operator<<(std::ostream& os, Ipv6ExtensionHeader *eh);
+INET_API std::ostream& operator<<(std::ostream& os, Ipv6ExtensionHeader *eh);
 }}
 
 class Ipv6ExtHeaderTagBase extends TagBase

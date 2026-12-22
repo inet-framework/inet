@@ -12,7 +12,7 @@
 namespace inet {
 namespace quic {
 
-class InitialConnectionState: public ConnectionState {
+class INET_API InitialConnectionState: public ConnectionState {
 public:
     InitialConnectionState(Connection *context) : ConnectionState(context) {
         name = "Initial";

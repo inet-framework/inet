@@ -25,7 +25,7 @@ namespace quic {
 class Connection;
 class UdpSocket;
 
-class Quic : public OperationalBase
+class INET_API Quic : public OperationalBase
 {
   public:
     virtual ~Quic();

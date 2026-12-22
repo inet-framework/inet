@@ -16,7 +16,7 @@ using namespace omnetpp;
 
 namespace inet {
 
-class QuicClient : public ApplicationBase, public QuicSocket::ICallback
+class INET_API QuicClient : public ApplicationBase, public QuicSocket::ICallback
 {
   protected:
     QuicSocket socket;

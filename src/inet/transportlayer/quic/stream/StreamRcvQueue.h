@@ -17,7 +17,7 @@ namespace quic {
 
 class Stream;
 
-class StreamRcvQueue {
+class INET_API StreamRcvQueue {
 public:
     StreamRcvQueue(Stream *stream, Statistics *stats);
     virtual ~StreamRcvQueue();

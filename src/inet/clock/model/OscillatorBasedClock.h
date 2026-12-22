@@ -23,7 +23,7 @@ using namespace units::values;
  * Order by increasing arrival clock time; on ties, by decreasing scheduling
  * priority (higher first); on ties, by insertion order (FIFO).
  */
-bool compareClockEvents(const ClockEvent *e1, const ClockEvent *e2);
+INET_API bool compareClockEvents(const ClockEvent *e1, const ClockEvent *e2);
 
 /**
  * @brief Clock model driven by an underlying IOscillator.

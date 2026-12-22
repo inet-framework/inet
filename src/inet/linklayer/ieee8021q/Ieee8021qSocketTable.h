@@ -24,7 +24,7 @@ class INET_API Ieee8021qSocketTable : public SimpleModule
 
         Socket(int socketId) : socketId(socketId) {}
 
-        friend std::ostream& operator<<(std::ostream& o, const Socket& t);
+        friend INET_API std::ostream& operator<<(std::ostream& o, const Socket& t);
     };
 
   protected:

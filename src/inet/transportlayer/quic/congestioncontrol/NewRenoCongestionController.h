@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class NewRenoCongestionController: public ICongestionController {
+class INET_API NewRenoCongestionController: public ICongestionController {
 public:
     NewRenoCongestionController();
     virtual ~NewRenoCongestionController();

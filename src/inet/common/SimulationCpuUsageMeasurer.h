@@ -14,7 +14,7 @@
 
 namespace inet {
 
-class SimulationCpuUsageMeasurer : public cISimulationLifecycleListener {
+class INET_API SimulationCpuUsageMeasurer : public cISimulationLifecycleListener {
   protected:
     timespec startTime;
     timespec endTime;

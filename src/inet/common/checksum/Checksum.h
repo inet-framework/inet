@@ -24,7 +24,7 @@ namespace inet {
  * Computes the Internet checksum used in TCP and other internet protocols,
  * as the one's complement 16-bit sum, with the final result inverted (bit-flipped).
  */
-uint16_t internetChecksum(const uint8_t *addr, size_t count, uint32_t sum = 0);
+INET_API uint16_t internetChecksum(const uint8_t *addr, size_t count, uint32_t sum = 0);
 
 /**
  * Computes the Fletcher checksum (ISO 8473 / RFC 1008) as used by IS-IS and the
@@ -34,13 +34,13 @@ uint16_t internetChecksum(const uint8_t *addr, size_t count, uint32_t sum = 0);
  * the caller then stores the returned value into them. @p length is the size of the
  * checksummed region (which, for an OSPF LSA, excludes the leading LS Age field).
  */
-uint16_t fletcherChecksum(const uint8_t *buf, size_t length, size_t checksumPos);
+INET_API uint16_t fletcherChecksum(const uint8_t *buf, size_t length, size_t checksumPos);
 
 /**
  * Computes the FCS value used in 802.3 Ethernet and 802.11 Wifi as CRC32,
  * with the order of bytes reversed.
  */
-uint32_t ethernetFcs(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
+INET_API uint32_t ethernetFcs(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
 
 /**
  * Computes CRC32, a.k.a. CRC-32/ISO-HDLC.
@@ -48,7 +48,7 @@ uint32_t ethernetFcs(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
  * CRC RevEng categorization:
  * width=32 poly=0x04c11db7 init=0xffffffff refin=true refout=true xorout=0xffffffff check=0xcbf43926 residue=0xdebb20e3 name="CRC-32/ISO-HDLC"
  */
-uint32_t crc32_iso_hdlc(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
+INET_API uint32_t crc32_iso_hdlc(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
 
 /**
  * Computes CRC-32/MPEG-2. Unlike the other CRC functions here, this one has a
@@ -59,7 +59,7 @@ uint32_t crc32_iso_hdlc(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
  * CRC RevEng categorization:
  * width=32 poly=0x04c11db7 init=0xffffffff refin=false refout=false xorout=0x00000000 check=0x0376e6e7 residue=0x00000000 name="CRC-32/MPEG-2"
  */
-uint32_t crc32_mpeg2(const uint8_t *buf, size_t bufsize, uint32_t crc = 0xffffffff);
+INET_API uint32_t crc32_mpeg2(const uint8_t *buf, size_t bufsize, uint32_t crc = 0xffffffff);
 
 /**
  * Computes CRC32C (Castagnoli), a.k.a. CRC-32/ISCSI.
@@ -67,7 +67,7 @@ uint32_t crc32_mpeg2(const uint8_t *buf, size_t bufsize, uint32_t crc = 0xffffff
  * CRC RevEng categorization:
  * width=32 poly=0x1edc6f41 init=0xffffffff refin=true refout=true xorout=0xffffffff check=0xe3069283 residue=0xb798b438 name="CRC-32/ISCSI"
  */
-uint32_t crc32c(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
+INET_API uint32_t crc32c(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
 
 /**
  * Computes CRC16-IBM, a.k.a. CRC-16/ARC.
@@ -75,7 +75,7 @@ uint32_t crc32c(const uint8_t *buf, size_t bufsize, uint32_t crc = 0);
  * CRC RevEng categorization:
  * width=16 poly=0x8005 init=0x0000 refin=true refout=true xorout=0x0000 check=0xbb3d residue=0x0000 name="CRC-16/ARC"
  */
-uint16_t crc16_ibm(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
+INET_API uint16_t crc16_ibm(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
 
 /**
  * Computes CRC16-CCITT, a.k.a. CRC-16/KERMIT.
@@ -83,7 +83,7 @@ uint16_t crc16_ibm(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
  * CRC RevEng categorization:
  * width=16 poly=0x1021 init=0x0000 refin=true refout=true xorout=0x0000 check=0x2189 residue=0x0000 name="CRC-16/KERMIT"
  */
-uint16_t crc16_ccitt(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
+INET_API uint16_t crc16_ccitt(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
 
 
 /**
@@ -97,19 +97,19 @@ uint16_t crc16_ccitt(const uint8_t *buf, size_t bufsize, uint16_t crc = 0);
  * These are the parameters also used by the CRC RevEng catalog (https://reveng.sourceforge.net/crc-catalogue/),
  * https://crccalc.com/, and other CRC-related sites and resources.
  */
-uint32_t generic_crc32(const uint8_t *buf, size_t bufsize,
+INET_API uint32_t generic_crc32(const uint8_t *buf, size_t bufsize,
         uint32_t poly, uint32_t init, bool reflectIn, bool reflectOut, uint32_t xorOut);
 
 /**
  * Computes a 16-bit CRC for arbitrary configurations. See generic_crc32() for documentation.
  */
-uint16_t generic_crc16(const uint8_t *buf, size_t bufsize,
+INET_API uint16_t generic_crc16(const uint8_t *buf, size_t bufsize,
         uint16_t poly, uint16_t init, bool reflectIn, bool reflectOut, uint16_t xorOut);
 
 /**
  * Computes an 8-bit CRC for arbitrary configurations. See generic_crc32() for documentation.
  */
-uint8_t generic_crc8(const uint8_t *buf, size_t bufsize,
+INET_API uint8_t generic_crc8(const uint8_t *buf, size_t bufsize,
         uint8_t poly, uint8_t init, bool reflectIn, bool reflectOut, uint8_t xorOut);
 
 

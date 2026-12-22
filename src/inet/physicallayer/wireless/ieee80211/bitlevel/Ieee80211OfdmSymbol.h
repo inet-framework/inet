@@ -21,7 +21,7 @@ class INET_API Ieee80211OfdmSymbol : public ISymbol
     std::vector<const ApskSymbol *> subcarrierSymbols;
 
   public:
-    friend std::ostream& operator<<(std::ostream& out, const Ieee80211OfdmSymbol& symbol);
+    friend INET_API std::ostream& operator<<(std::ostream& out, const Ieee80211OfdmSymbol& symbol);
     Ieee80211OfdmSymbol(const Ieee80211OfdmSymbol& other);
     Ieee80211OfdmSymbol(const std::vector<const ApskSymbol *>& subcarrierSymbols) : subcarrierSymbols(subcarrierSymbols) {}
     Ieee80211OfdmSymbol() { subcarrierSymbols.resize(53, nullptr); } // (48 + 4 + 1), but one of them is skipped.

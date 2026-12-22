@@ -17,7 +17,7 @@
 namespace inet {
 namespace quic {
 
-class ConnectionState {
+class INET_API ConnectionState {
 public:
     ConnectionState(Connection *context);
 

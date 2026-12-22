@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class Timer {
+class INET_API Timer {
 public:
 
     Timer(Quic *quicSimpleMod, cMessage *msg);

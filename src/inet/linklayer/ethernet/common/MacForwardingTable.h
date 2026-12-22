@@ -39,15 +39,15 @@ class INET_API MacForwardingTable : public OperationalBase, public IMacForwardin
             interfaceIds(interfaceIds) {}
     };
 
-    friend std::ostream& operator<<(std::ostream& os, const AddressEntry& entry);
-    friend std::ostream& operator<<(std::ostream& os, const MulticastAddressEntry& entry);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const AddressEntry& entry);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const MulticastAddressEntry& entry);
 
     struct MacCompare {
         bool operator()(const MacAddress& u1, const MacAddress& u2) const { return u1.compareTo(u2) < 0; }
     };
 
     typedef std::pair<unsigned int, MacAddress> ForwardingTableKey;
-    friend std::ostream& operator<<(std::ostream& os, const ForwardingTableKey& key);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const ForwardingTableKey& key);
     typedef std::map<ForwardingTableKey, AddressEntry> ForwardingTable;
     typedef std::map<ForwardingTableKey, MulticastAddressEntry> MulticastForwardingTable;
 

@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class TransportParameters {
+class INET_API TransportParameters {
 public:
     TransportParameters() {}
     virtual ~TransportParameters() {}

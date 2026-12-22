@@ -28,7 +28,7 @@ enum Placement {
     PLACEMENT_ANY           = 0xFFFF
 };
 
-Placement parsePlacement(const char *s);
+INET_API Placement parsePlacement(const char *s);
 
 } // namespace visualizer
 

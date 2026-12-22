@@ -106,7 +106,7 @@ class INET_API Ted : public RoutingProtocolBase
     virtual void updateTimestamp(TeLinkStateInfo *link);
 };
 
-std::ostream& operator<<(std::ostream& os, const TeLinkStateInfo& info);
+INET_API std::ostream& operator<<(std::ostream& os, const TeLinkStateInfo& info);
 
 } // namespace inet
 

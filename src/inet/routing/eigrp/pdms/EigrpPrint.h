@@ -23,10 +23,10 @@
 #include "inet/routing/eigrp/messages/EigrpMessage_m.h"
 #include "inet/routing/eigrp/tables/EigrpNetworkTable.h"
 namespace inet {
-std::ostream& operator<<(std::ostream& os, const eigrp::EigrpNetwork<Ipv4Address>& network);
-std::ostream& operator<<(std::ostream& os, const eigrp::EigrpNetwork<Ipv6Address>& network);
-std::ostream& operator<<(std::ostream& os, const EigrpKValues& kval);
-std::ostream& operator<<(std::ostream& os, const EigrpStub& stub);
+INET_API std::ostream& operator<<(std::ostream& os, const eigrp::EigrpNetwork<Ipv4Address>& network);
+INET_API std::ostream& operator<<(std::ostream& os, const eigrp::EigrpNetwork<Ipv6Address>& network);
+INET_API std::ostream& operator<<(std::ostream& os, const EigrpKValues& kval);
+INET_API std::ostream& operator<<(std::ostream& os, const EigrpStub& stub);
 
 namespace eigrp {
 
@@ -47,7 +47,7 @@ enum UserMsgCodes {
 };
 
 // User messages
-extern const char *UserMsgs[];
+extern INET_API const char *UserMsgs[];
 }; // end of namespace eigrp
 } // namespace inet
 #endif

@@ -13,11 +13,11 @@
 namespace inet {
 
 // TODO: what should happen when using multiple threads?
-extern std::map<std::string, int> localNetworkNamespaces;
+extern INET_API std::map<std::string, int> localNetworkNamespaces;
 
-void createNetworkNamespace(const char *name, bool global);
-void deleteNetworkNamespace(const char *name);
-bool existsNetworkNamespace(const char *name);
+INET_API void createNetworkNamespace(const char *name, bool global);
+INET_API void deleteNetworkNamespace(const char *name);
+INET_API bool existsNetworkNamespace(const char *name);
 
 class INET_API NetworkNamespaceContext
 {

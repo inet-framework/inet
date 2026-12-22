@@ -58,7 +58,7 @@ class INET_API Mipv6InterfaceData : public InterfaceProtocolData
         Ipv6Address homeAgentAddr;
         Ipv6Address prefix;
     };
-    friend std::ostream& operator<<(std::ostream& os, const HomeNetworkInfo& homeNetInfo);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const HomeNetworkInfo& homeNetInfo);
 
   protected:
     HomeNetworkInfo homeInfo;

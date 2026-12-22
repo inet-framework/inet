@@ -17,7 +17,7 @@ using namespace omnetpp;
 
 namespace inet {
 
-class QuicTrafficgen : public ApplicationBase, public QuicSocket::ICallback
+class INET_API QuicTrafficgen : public ApplicationBase, public QuicSocket::ICallback
 {
     public:
       QuicTrafficgen();

@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-size_t getVariableLengthIntegerSize(VariableLengthInteger i);
+INET_API size_t getVariableLengthIntegerSize(VariableLengthInteger i);
 
 }  // namespace quic
 }  // namespace inet

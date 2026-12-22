@@ -51,7 +51,7 @@ class INET_API EthernetEncapsulation : public OperationalBase, public DefaultPro
         bool matches(Packet *packet, int ifaceId, const Ptr<const EthernetMacHeader>& ethernetMacHeader);
     };
 
-    friend std::ostream& operator<<(std::ostream& o, const Socket& t);
+    friend INET_API std::ostream& operator<<(std::ostream& o, const Socket& t);
     std::map<int, Socket *> socketIdToSocketMap;
     bool anyUpperProtocols = false;
 

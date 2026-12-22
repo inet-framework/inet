@@ -71,7 +71,7 @@ class INET_API Ospfv3RoutingTableEntry : public Ipv6Route
     NextHop getNextHop(unsigned int index) const { return nextHops[index]; }
 };
 
-std::ostream& operator<<(std::ostream& out, const Ospfv3RoutingTableEntry& entry);
+INET_API std::ostream& operator<<(std::ostream& out, const Ospfv3RoutingTableEntry& entry);
 
 //------------------------------------------------------------------------------------------------------------
 class INET_API Ospfv3Ipv4RoutingTableEntry : public Ipv4Route
@@ -133,7 +133,7 @@ class INET_API Ospfv3Ipv4RoutingTableEntry : public Ipv4Route
     NextHop getNextHop(unsigned int index) const { return nextHops[index]; }
 };
 
-std::ostream& operator<<(std::ostream& out, const Ospfv3Ipv4RoutingTableEntry& entry);
+INET_API std::ostream& operator<<(std::ostream& out, const Ospfv3Ipv4RoutingTableEntry& entry);
 
 } // namespace ospfv3
 } // namespace inet

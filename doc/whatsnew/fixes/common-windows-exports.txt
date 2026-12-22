@@ -1,0 +1,3 @@
+The INET library exports the classes and functions that its headers declare on Windows
+
+On Windows, a project that uses INET as a library could not link code that used the QUIC model and its applications, ExternalProcess, ExternalEnvironment, PeriodicLossChannel, BackPressureBasedFilter, the checksum functions of Checksum.h, the functions of ProtocolTools.h and DiffservUtil.h, computeEthernetFcs(), and other functions and stream operators, because INET did not export them. It now does.

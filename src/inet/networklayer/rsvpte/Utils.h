@@ -13,26 +13,26 @@
 
 namespace inet {
 
-EroVector routeToEro(const Ipv4AddressVector& rro);
-std::string vectorToString(const Ipv4AddressVector& vec);
-std::string vectorToString(const Ipv4AddressVector& vec, const char *delim);
-std::string vectorToString(const EroVector& vec);
-std::string vectorToString(const EroVector& vec, const char *delim);
+INET_API EroVector routeToEro(const Ipv4AddressVector& rro);
+INET_API std::string vectorToString(const Ipv4AddressVector& vec);
+INET_API std::string vectorToString(const Ipv4AddressVector& vec, const char *delim);
+INET_API std::string vectorToString(const EroVector& vec);
+INET_API std::string vectorToString(const EroVector& vec, const char *delim);
 
 /**
  * TODO documentation
  */
-void removeDuplicates(std::vector<int>& vec);
+INET_API void removeDuplicates(std::vector<int>& vec);
 
 /**
  * TODO documentation
  */
-void append(std::vector<int>& dest, const std::vector<int>& src);
+INET_API void append(std::vector<int>& dest, const std::vector<int>& src);
 
 /**
  * TODO function appears to be unused
  */
-cModule *getPayloadOwner(cPacket *msg);
+INET_API cModule *getPayloadOwner(cPacket *msg);
 
 //void prepend(EroVector& dest, const EroVector& src, bool reverse);
 

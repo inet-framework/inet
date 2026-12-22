@@ -77,8 +77,8 @@ class INET_API LibTable : public SimpleModule
     static LabelOpVector popLabel();
 };
 
-std::ostream& operator<<(std::ostream& os, const LibTable::LibEntry& lib);
-std::ostream& operator<<(std::ostream& os, const LabelOpVector& label);
+INET_API std::ostream& operator<<(std::ostream& os, const LibTable::LibEntry& lib);
+INET_API std::ostream& operator<<(std::ostream& os, const LabelOpVector& label);
 
 } // namespace inet
 
