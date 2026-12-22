@@ -2166,6 +2166,24 @@ Notable bug fixes are the following:
    the observer above each sky plot; its new parameters displayTitles and
    titleFormat control the titles. Simulation results do not change.
 
+6. A project that uses INET as a library links on Windows again
+
+   A module of another project that is derived from inet::SimpleModule, or from a
+   class derived from it such as ApplicationBase, failed to link on Windows with
+   undefined references to inet::internal::refreshDisplayString() and
+   inet::internal::doResolveExpression(). The INET library now exports these two
+   functions.
+
+7. The INET library exports the classes and functions that its headers declare
+   on Windows
+
+   On Windows, a project that uses INET as a library could not link code that used
+   the QUIC model and its applications, ExternalProcess, ExternalEnvironment,
+   PeriodicLossChannel, BackPressureBasedFilter, the checksum functions of
+   Checksum.h, the functions of ProtocolTools.h and DiffservUtil.h,
+   computeEthernetFcs(), and other functions and stream operators, because INET did
+   not export them. It now does.
+
 INET-4.7 (July 2026) — feature release
 --------------------------------------
 
