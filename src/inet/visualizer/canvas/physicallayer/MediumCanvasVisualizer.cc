@@ -90,7 +90,7 @@ void MediumCanvasVisualizer::initialize(int stage)
         if (displayMainPowerDensityMap) {
             mainPowerDensityMapFigure = new HeatMapPlotFigure();
             mainPowerDensityMapFigure->setTags("signal_main_power_density_map");
-            mainPowerDensityMapFigure->setTooltip("This plot represents the signal power density over space");
+            mainPowerDensityMapFigure->setTooltip("Signal power density over space");
             mainPowerDensityMapFigure->setZIndex(zIndex - 2);
             mainPowerDensityMapFigure->setXAxisLabel("[m]");
             mainPowerDensityMapFigure->setYAxisLabel("[m]");
@@ -117,7 +117,7 @@ void MediumCanvasVisualizer::initialize(int stage)
                 if (displayPowerDensityMaps) {
                     auto powerDensityMapFigure = new HeatMapPlotFigure();
                     powerDensityMapFigure->setTags("signal_power_density_map");
-                    powerDensityMapFigure->setTooltip("This plot represents the signal power density over space");
+                    powerDensityMapFigure->setTooltip("Signal power density over space");
                     powerDensityMapFigure->setZIndex(zIndex - 1);
                     powerDensityMapFigure->setXAxisLabel("[m]");
                     powerDensityMapFigure->setYAxisLabel("[m]");
@@ -133,7 +133,7 @@ void MediumCanvasVisualizer::initialize(int stage)
                 if (displaySpectrums) {
                     auto spectrumFigure = new PlotFigure();
                     spectrumFigure->setTags("signal_spectrum");
-                    spectrumFigure->setTooltip("This plot represents the signal spectral power density");
+                    spectrumFigure->setTooltip("Signal power spectral density");
                     spectrumFigure->setZIndex(zIndex);
                     spectrumFigure->setNumSeries(3);
                     spectrumFigure->setLineColor(0, cFigure::parseColor("darkred"));
@@ -151,7 +151,7 @@ void MediumCanvasVisualizer::initialize(int stage)
                 if (displaySpectrograms) {
                     auto spectrogramFigure = new HeatMapPlotFigure();
                     spectrogramFigure->setTags("signal_spectrogram");
-                    spectrogramFigure->setTooltip("This plot represents the signal power density over time and frequency");
+                    spectrogramFigure->setTooltip("Signal power density over time and frequency");
                     spectrogramFigure->setZIndex(zIndex);
                     spectrogramFigure->setXAxisLabel("[GHz]");
                     spectrogramFigure->setYAxisLabel("[s]");
@@ -845,7 +845,7 @@ cGroupFigure *MediumCanvasVisualizer::createSignalFigure(const ITransmission *tr
     cFigure::Color color = signalColorSet.getColor(transmission->getId());
     SignalFigure *signalFigure = new SignalFigure("bubble");
     signalFigure->setTags((std::string("propagating_signal ") + tags).c_str());
-    signalFigure->setTooltip("These rings represents a signal propagating through the medium");
+    signalFigure->setTooltip("Propagating signal");
     signalFigure->setAssociatedObject(const_cast<cObject *>(check_and_cast<const cObject *>(transmission)));
     signalFigure->setRingCount(signalRingCount);
     signalFigure->setRingSize(signalRingSize);
@@ -936,7 +936,7 @@ void MediumCanvasVisualizer::handleRadioAdded(const IRadio *radio)
             auto interferenceRangeFigure = new cOvalFigure("interferenceRange");
             m maxInterferenceRange = check_and_cast<const IRadioMedium *>(radio->getMedium())->getMediumLimitCache()->getMaxInterferenceRange(radio);
             interferenceRangeFigure->setTags((std::string("interference_range ") + tags).c_str());
-            interferenceRangeFigure->setTooltip("This circle represents the interference range of a wireless interface");
+            interferenceRangeFigure->setTooltip("Interference range");
             interferenceRangeFigure->setBounds(cFigure::Rectangle(-maxInterferenceRange.get(), -maxInterferenceRange.get(), 2 * maxInterferenceRange.get(), 2 * maxInterferenceRange.get()));
             interferenceRangeFigure->setLineColor(interferenceRangeLineColor);
             interferenceRangeFigure->setLineStyle(interferenceRangeLineStyle);
@@ -947,7 +947,7 @@ void MediumCanvasVisualizer::handleRadioAdded(const IRadio *radio)
             auto communicationRangeFigure = new cOvalFigure("communicationRange");
             m maxCommunicationRange = check_and_cast<const IRadioMedium *>(radio->getMedium())->getMediumLimitCache()->getMaxCommunicationRange(radio);
             communicationRangeFigure->setTags((std::string("communication_range ") + tags).c_str());
-            communicationRangeFigure->setTooltip("This circle represents the communication range of a wireless interface");
+            communicationRangeFigure->setTooltip("Communication range");
             communicationRangeFigure->setBounds(cFigure::Rectangle(-maxCommunicationRange.get(), -maxCommunicationRange.get(), 2 * maxCommunicationRange.get(), 2 * maxCommunicationRange.get()));
             communicationRangeFigure->setLineColor(communicationRangeLineColor);
             communicationRangeFigure->setLineStyle(communicationRangeLineStyle);
@@ -959,7 +959,7 @@ void MediumCanvasVisualizer::handleRadioAdded(const IRadio *radio)
                 std::string imageName = par("signalDepartureImage");
                 auto signalDepartureFigure = new LabeledIconFigure("signalDeparture");
                 signalDepartureFigure->setTags((std::string("signal_departure ") + tags).c_str());
-                signalDepartureFigure->setTooltip("This icon represents an ongoing signal departure");
+                signalDepartureFigure->setTooltip("Signal departure");
                 signalDepartureFigure->setVisible(false);
                 auto iconFigure = signalDepartureFigure->getIconFigure();
                 iconFigure->setImageName(imageName.substr(0, imageName.find_first_of(".")).c_str());
@@ -973,7 +973,7 @@ void MediumCanvasVisualizer::handleRadioAdded(const IRadio *radio)
                 std::string imageName = par("signalArrivalImage");
                 auto signalArrivalFigure = new LabeledIconFigure("signalArrival");
                 signalArrivalFigure->setTags((std::string("signal_arrival ") + tags).c_str());
-                signalArrivalFigure->setTooltip("This icon represents an ongoing signal arrival");
+                signalArrivalFigure->setTooltip("Signal arrival");
                 signalArrivalFigure->setVisible(false);
                 auto iconFigure = signalArrivalFigure->getIconFigure();
                 iconFigure->setImageName(imageName.substr(0, imageName.find_first_of(".")).c_str());

@@ -98,7 +98,7 @@ const PathCanvasVisualizerBase::PathVisualization *NetworkRouteCanvasVisualizer:
 {
     auto pathVisualization = static_cast<const PathCanvasVisualization *>(PathCanvasVisualizerBase::createPathVisualization(label, path, packet));
     pathVisualization->figure->setTags((std::string("network_route ") + tags).c_str());
-    pathVisualization->figure->setTooltip("This polyline arrow represents a recently active network route between two network nodes");
+    pathVisualization->figure->setTooltip("Recently active network route");
     pathVisualization->shiftPriority = 3;
     return pathVisualization;
 }

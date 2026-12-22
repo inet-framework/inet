@@ -29,7 +29,7 @@ const LinkVisualizerBase::LinkVisualization *PhysicalLinkCanvasVisualizer::creat
 {
     auto linkVisualization = static_cast<const LinkCanvasVisualization *>(LinkCanvasVisualizerBase::createLinkVisualization(source, destination, packet));
     linkVisualization->figure->setTags((std::string("physical_link ") + tags).c_str());
-    linkVisualization->figure->setTooltip("This arrow represents a physical link between two network nodes");
+    linkVisualization->figure->setTooltip("Physical link");
     linkVisualization->shiftPriority = 1;
     return linkVisualization;
 }

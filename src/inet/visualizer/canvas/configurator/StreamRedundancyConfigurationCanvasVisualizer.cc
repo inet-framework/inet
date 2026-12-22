@@ -53,7 +53,7 @@ const TreeCanvasVisualizerBase::TreeVisualization *StreamRedundancyConfiguration
     auto treeCanvasVisualization = static_cast<const TreeCanvasVisualization *>(TreeCanvasVisualizerBase::createTreeVisualization(tree));
     for (auto figure : treeCanvasVisualization->figures) {
         figure->setTags((std::string("stream_redundancy ") + tags).c_str());
-        figure->setTooltip("This polyline arrow represents a redundant stream");
+        figure->setTooltip("Redundant stream");
     }
     for (auto& path : treeCanvasVisualization->paths)
         path.shiftPriority = 3;

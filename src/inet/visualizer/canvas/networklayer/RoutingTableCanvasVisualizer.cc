@@ -92,7 +92,7 @@ const RoutingTableVisualizerBase::RouteVisualization *RoutingTableCanvasVisualiz
 {
     auto figure = new LabeledLineFigure("routing entry");
     figure->setTags((std::string("route ") + tags).c_str());
-    figure->setTooltip("This arrow represents a route in a routing table");
+    figure->setTooltip("Routing table entry");
     figure->setAssociatedObject(route);
     auto lineFigure = figure->getLineFigure();
     lineFigure->setEndArrowhead(cFigure::ARROW_TRIANGLE);
@@ -137,7 +137,7 @@ const RoutingTableVisualizerBase::MulticastRouteVisualization *RoutingTableCanva
 {
     auto figure = new LabeledLineFigure("routing entry");
     figure->setTags((std::string("route ") + tags).c_str());
-    figure->setTooltip("This arrow represents a route in a routing table");
+    figure->setTooltip("Routing table entry");
     figure->setAssociatedObject(route);
     auto lineFigure = figure->getLineFigure();
     lineFigure->setEndArrowhead(cFigure::ARROW_TRIANGLE);
