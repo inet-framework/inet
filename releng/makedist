@@ -33,10 +33,10 @@ cp $INET_ROOT/out/doc/docs/*/inet-*.pdf $INET_ROOT/out/$DIRNAME/doc || { echo --
 cd $INET_ROOT/out/$DIRNAME
 
 # patching files
-perl -i -pe $REGEXPREPLACE s/##BUILDID##/$BUILDID/g src/inet-index.ned
+perl -i -pe $REGEXPREPLACE s/##BUILDID##/$BUILDID/g src/inet/inet-index.ned
 
 # cleanup
-rm -rf _scripts doc/src doc/misc releng .agent .windsurf .github .settings .gitattributes .gitignore .gitmodules .circleci .travis.yml .clang-format .oppfeaturestate .nedexclusions
+rm -rf _scripts plan doc/src doc/misc doc/project doc/whatsnew releng AGENTS.md .agent .windsurf .github .settings .gitattributes .gitignore .gitmodules .circleci .travis.yml .clang-format .clang-tidy .oppfeaturestate .nedexclusions
 mv .oppfeaturestate.default .oppfeaturestate
 mv .nedexclusions.default .nedexclusions
 mv .project.default .project
