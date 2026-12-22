@@ -8,6 +8,8 @@
 #ifndef INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDSTATE_H_
 #define INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDSTATE_H_
 
+#include "inet/common/INETDefs.h"
+
 #include "Dplpmtud.h"
 
 namespace inet {
@@ -15,7 +17,7 @@ namespace quic {
 
 class Dplpmtud;
 
-class DplpmtudState {
+class INET_API DplpmtudState {
 public:
     DplpmtudState(Dplpmtud *context);
     virtual ~DplpmtudState();

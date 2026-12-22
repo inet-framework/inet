@@ -117,7 +117,7 @@ class INET_API ShortBitVector
 
     inline bool operator!=(const ShortBitVector& rhs) const { return !(rhs == *this); }
 
-    friend std::ostream& operator<<(std::ostream& out, const ShortBitVector& bitVector);
+    friend INET_API std::ostream& operator<<(std::ostream& out, const ShortBitVector& bitVector);
 
     std::string toString() const;
 };

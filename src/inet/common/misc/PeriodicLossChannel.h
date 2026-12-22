@@ -20,7 +20,7 @@
 
 namespace inet {
 
-class PeriodicLossChannel: public cDatarateChannel {
+class INET_API PeriodicLossChannel: public cDatarateChannel {
 public:
     PeriodicLossChannel(const char *name = nullptr);
     virtual ~PeriodicLossChannel();

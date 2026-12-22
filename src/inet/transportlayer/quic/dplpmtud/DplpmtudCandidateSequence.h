@@ -8,10 +8,12 @@
 #ifndef INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDCANDIDATESEQUENCE_H_
 #define INET_TRANSPORTLAYER_QUIC_DPLPMTUD_DPLPMTUDCANDIDATESEQUENCE_H_
 
+#include "inet/common/INETDefs.h"
+
 namespace inet {
 namespace quic {
 
-class DplpmtudCandidateSequence {
+class INET_API DplpmtudCandidateSequence {
 public:
     DplpmtudCandidateSequence(int minPmtu, int maxPmtu, int stepSize);
     virtual ~DplpmtudCandidateSequence();

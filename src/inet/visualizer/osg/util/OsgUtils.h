@@ -32,33 +32,33 @@ using namespace ::osg;
 inline Vec3d toVec3d(const Coord& coord) { return Vec3d(coord.x, coord.y, coord.z); }
 inline Coord toCoord(const Vec3d& vec3d) { return Coord(vec3d.x(), vec3d.y(), vec3d.z()); }
 
-Vec3Array *createCircleVertices(const Coord& center, double radius, int polygonSize);
-Vec3Array *createAnnulusVertices(const Coord& center, double outerRadius, double innerRadius, int polygonSize);
+INET_API Vec3Array *createCircleVertices(const Coord& center, double radius, int polygonSize);
+INET_API Vec3Array *createAnnulusVertices(const Coord& center, double outerRadius, double innerRadius, int polygonSize);
 
-Geometry *createLineGeometry(const Coord& start, const Coord& end);
-Geometry *createArrowheadGeometry(const Coord& start, const Coord& end, double width, double height);
-Geometry *createPolylineGeometry(const std::vector<Coord>& coords);
-Geometry *createCircleGeometry(const Coord& center, double radius, int polygonSize);
-Geometry *createAnnulusGeometry(const Coord& center, double outerRadius, double innerRadius, int polygonSize);
-Geometry *createQuadGeometry(const Coord& start, const Coord& end);
-Geometry *createPolygonGeometry(const std::vector<Coord>& points, const Coord& translation = Coord::ZERO);
+INET_API Geometry *createLineGeometry(const Coord& start, const Coord& end);
+INET_API Geometry *createArrowheadGeometry(const Coord& start, const Coord& end, double width, double height);
+INET_API Geometry *createPolylineGeometry(const std::vector<Coord>& coords);
+INET_API Geometry *createCircleGeometry(const Coord& center, double radius, int polygonSize);
+INET_API Geometry *createAnnulusGeometry(const Coord& center, double outerRadius, double innerRadius, int polygonSize);
+INET_API Geometry *createQuadGeometry(const Coord& start, const Coord& end);
+INET_API Geometry *createPolygonGeometry(const std::vector<Coord>& points, const Coord& translation = Coord::ZERO);
 
-Node *createArrowhead(const Coord& start, const Coord& end, double width = 10.0, double height = 20.0);
-Node *createLine(const Coord& start, const Coord& end, cFigure::Arrowhead startArrowhead, cFigure::Arrowhead endArrowhead);
-Node *createPolyline(const std::vector<Coord>& coords, cFigure::Arrowhead startArrowhead, cFigure::Arrowhead endArrowhead);
-osgText::Text *createText(const char *string, const Coord& position, const cFigure::Color& color);
+INET_API Node *createArrowhead(const Coord& start, const Coord& end, double width = 10.0, double height = 20.0);
+INET_API Node *createLine(const Coord& start, const Coord& end, cFigure::Arrowhead startArrowhead, cFigure::Arrowhead endArrowhead);
+INET_API Node *createPolyline(const std::vector<Coord>& coords, cFigure::Arrowhead startArrowhead, cFigure::Arrowhead endArrowhead);
+INET_API osgText::Text *createText(const char *string, const Coord& position, const cFigure::Color& color);
 
-AutoTransform *createAutoTransform(Drawable *drawable, AutoTransform::AutoRotateMode mode, bool autoScaleToScreen, const Coord& position = Coord::ZERO);
-PositionAttitudeTransform *createPositionAttitudeTransform(const Coord& position, const Quaternion& orientation);
+INET_API AutoTransform *createAutoTransform(Drawable *drawable, AutoTransform::AutoRotateMode mode, bool autoScaleToScreen, const Coord& position = Coord::ZERO);
+INET_API PositionAttitudeTransform *createPositionAttitudeTransform(const Coord& position, const Quaternion& orientation);
 
-std::string resolveImageResource(const char *imageName, cComponent *context = nullptr);
-Image *createImage(const char *fileName);
-Image *createImageFromResource(const char *imageName);
-Texture2D *createTexture(const char *name, bool repeat);
-Texture2D *createTextureFromResource(const char *imageName, bool repeat);
+INET_API std::string resolveImageResource(const char *imageName, cComponent *context = nullptr);
+INET_API Image *createImage(const char *fileName);
+INET_API Image *createImageFromResource(const char *imageName);
+INET_API Texture2D *createTexture(const char *name, bool repeat);
+INET_API Texture2D *createTextureFromResource(const char *imageName, bool repeat);
 
-StateSet *createStateSet(const cFigure::Color& color, double opacity, bool cullBackFace = true);
-StateSet *createLineStateSet(const cFigure::Color& color, const cFigure::LineStyle& style, double width, bool overlay = false);
+INET_API StateSet *createStateSet(const cFigure::Color& color, double opacity, bool cullBackFace = true);
+INET_API StateSet *createLineStateSet(const cFigure::Color& color, const cFigure::LineStyle& style, double width, bool overlay = false);
 
 // TODO move to separate file, recreate node similar to omnetpp figures as a set of basic building blocks
 class INET_API LineNode : public Group

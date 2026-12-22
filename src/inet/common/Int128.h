@@ -44,7 +44,7 @@ class INET_API Int128
 
   protected:
     // Some global operator functions must be friends
-    friend bool operator<(const Int128&, const Int128&);
+    friend INET_API bool operator<(const Int128&, const Int128&);
     friend bool operator==(const Int128&, const Int128&);
     friend bool operator||(const Int128&, const Int128&);
     friend bool operator&&(const Int128&, const Int128&);
@@ -171,7 +171,7 @@ __attribute__((__aligned__(16), __packed__))
 
 // GLOBAL OPERATORS
 
-bool operator<(const Int128& a, const Int128& b);
+INET_API bool operator<(const Int128& a, const Int128& b);
 
 inline bool operator==(const Int128& a, const Int128& b)
 {

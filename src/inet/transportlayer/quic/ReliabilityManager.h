@@ -24,7 +24,7 @@ class Timer;
 class ReceivedPacketsAccountant;
 class ICongestionController;
 
-class ReliabilityManager {
+class INET_API ReliabilityManager {
 public:
     ReliabilityManager(Connection *connection, TransportParameters *transportParameter, ReceivedPacketsAccountant *receivedPacketsAccountant, ICongestionController *congestionController, Statistics *stats);
     virtual ~ReliabilityManager();

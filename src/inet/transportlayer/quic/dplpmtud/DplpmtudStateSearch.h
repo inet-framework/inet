@@ -16,7 +16,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudStateSearch: public DplpmtudState {
+class INET_API DplpmtudStateSearch: public DplpmtudState {
 public:
     DplpmtudStateSearch(Dplpmtud *context);
     virtual ~DplpmtudStateSearch();

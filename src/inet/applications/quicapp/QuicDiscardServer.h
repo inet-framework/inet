@@ -16,7 +16,7 @@ using namespace omnetpp;
 
 namespace inet {
 
-class QuicDiscardServer : public ApplicationBase, public QuicSocket::ICallback
+class INET_API QuicDiscardServer : public ApplicationBase, public QuicSocket::ICallback
 {
   public:
     ~QuicDiscardServer();

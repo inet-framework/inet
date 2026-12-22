@@ -26,7 +26,7 @@
 namespace inet {
 namespace ipsec {
 
-std::vector<std::pair<std::string,std::string>> rangelist_preparse(const std::string& text);
+INET_API std::vector<std::pair<std::string,std::string>> rangelist_preparse(const std::string& text);
 
 /**
  * Utility class that stores a multiple values and/or value ranges, and

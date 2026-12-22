@@ -21,7 +21,7 @@ class Connection;
 class UdpSocket;
 class Quic;
 
-class AppSocket {
+class INET_API AppSocket {
 public:
     AppSocket(Quic *quicSimpleMod, int socketId);
     virtual ~AppSocket();

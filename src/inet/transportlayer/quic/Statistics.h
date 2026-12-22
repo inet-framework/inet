@@ -8,6 +8,8 @@
 #ifndef INET_APPLICATIONS_QUIC_STATISTICS_H_
 #define INET_APPLICATIONS_QUIC_STATISTICS_H_
 
+#include "inet/common/INETDefs.h"
+
 #include <omnetpp/cmodule.h>
 #include <omnetpp/cproperties.h>
 #include <set>
@@ -17,7 +19,7 @@ using namespace omnetpp;
 namespace inet {
 namespace quic {
 
-class Statistics {
+class INET_API Statistics {
 public:
     Statistics(cModule *module, std::string statEntryNamePostfix);
     Statistics(Statistics *other, std::string addStatEntryNamePostfix);

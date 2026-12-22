@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudStateComplete: public DplpmtudState {
+class INET_API DplpmtudStateComplete: public DplpmtudState {
 public:
     DplpmtudStateComplete(Dplpmtud *context);
     virtual ~DplpmtudStateComplete();

@@ -21,7 +21,7 @@ enum PacketNumberSpace {
     ApplicationData
 };
 
-class QuicPacket {
+class INET_API QuicPacket {
 public:
     QuicPacket(std::string name);
     virtual ~QuicPacket();

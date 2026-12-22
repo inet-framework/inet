@@ -15,7 +15,7 @@ namespace quic {
 
 class Stream;
 
-class QuicFrame {
+class INET_API QuicFrame {
 public:
     QuicFrame();
     QuicFrame(Ptr<const FrameHeader> header);

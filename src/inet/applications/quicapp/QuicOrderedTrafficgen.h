@@ -15,7 +15,7 @@ using namespace omnetpp;
 
 namespace inet {
 
-class QuicOrderedTrafficgen : public QuicTrafficgen
+class INET_API QuicOrderedTrafficgen : public QuicTrafficgen
 {
 protected:
     virtual void sendData(TrafficgenData* gmsg) override;

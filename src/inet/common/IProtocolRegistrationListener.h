@@ -14,9 +14,9 @@
 
 namespace inet {
 
-extern OPP_THREAD_LOCAL std::deque<std::string> registrationPath;
+extern INET_API OPP_THREAD_LOCAL std::deque<std::string> registrationPath;
 
-extern std::string printRegistrationPath();
+extern INET_API std::string printRegistrationPath();
 
 /**
  * Registers a service primitive (SDU processing) at the given gate.

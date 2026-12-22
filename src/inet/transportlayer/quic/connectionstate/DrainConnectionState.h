@@ -12,7 +12,7 @@
 namespace inet {
 namespace quic {
 
-class DrainConnectionState: public ConnectionState {
+class INET_API DrainConnectionState: public ConnectionState {
 public:
     DrainConnectionState(Connection *context) : ConnectionState(context) {
         name = "Drain";

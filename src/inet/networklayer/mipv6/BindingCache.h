@@ -61,7 +61,7 @@ class INET_API BindingCache : public SimpleModule
     typedef std::map<Ipv6Address, BindingCacheEntry> BindingCache6; // The Ipv6 Address KEY of this map is the HomeAddress of the MN
     BindingCache6 bindingCache;
 
-    friend std::ostream& operator<<(std::ostream& os, const BindingCacheEntry& bce);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const BindingCacheEntry& bce);
 
   public:
     BindingCache();

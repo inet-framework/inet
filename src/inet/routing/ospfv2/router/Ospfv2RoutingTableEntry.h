@@ -81,7 +81,7 @@ class INET_API Ospfv2RoutingTableEntry : public Ipv4Route
     static const char *getPathTypeString(RoutingPathType pathType);
 };
 
-std::ostream& operator<<(std::ostream& out, const Ospfv2RoutingTableEntry& entry);
+INET_API std::ostream& operator<<(std::ostream& out, const Ospfv2RoutingTableEntry& entry);
 
 } // namespace ospfv2
 

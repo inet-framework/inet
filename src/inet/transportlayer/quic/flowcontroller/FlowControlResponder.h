@@ -17,7 +17,7 @@ namespace quic {
 
 class Connection;
 
-class FlowControlResponder {
+class INET_API FlowControlResponder {
 public:
     FlowControlResponder(uint64_t initialWindowSize, uint64_t maxDataFrameThreshold, bool roundConsumedDataValue, Statistics *stats);
     virtual ~FlowControlResponder();
@@ -55,7 +55,7 @@ protected:
     bool roundConsumedDataValue = false;
 };
 
-class ConnectionFlowControlResponder: public FlowControlResponder {
+class INET_API ConnectionFlowControlResponder: public FlowControlResponder {
 public:
     ConnectionFlowControlResponder(Connection *connection, uint64_t kDefaultConnectionWindowSize, uint64_t maxDataFrameThreshold, bool roundConsumedDataValue, Statistics *stats);
     ~ConnectionFlowControlResponder();
@@ -69,7 +69,7 @@ private:
     Connection *connection;
 };
 
-class StreamFlowControlResponder: public FlowControlResponder {
+class INET_API StreamFlowControlResponder: public FlowControlResponder {
 public:
     StreamFlowControlResponder(Stream *stream, uint64_t kDefaultStreamWindowSize, uint64_t maxDataFrameThreshold, bool roundConsumedDataValue, Statistics *stats);
     ~StreamFlowControlResponder();

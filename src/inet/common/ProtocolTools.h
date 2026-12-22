@@ -14,10 +14,10 @@
 
 namespace inet {
 
-const Protocol *findPacketProtocol(Packet *packet);
-const Protocol& getPacketProtocol(Packet *packet);
+INET_API const Protocol *findPacketProtocol(Packet *packet);
+INET_API const Protocol& getPacketProtocol(Packet *packet);
 
-void insertProtocolHeader(Packet *packet, const Protocol& protocol, const Ptr<Chunk>& header);
+INET_API void insertProtocolHeader(Packet *packet, const Protocol& protocol, const Ptr<Chunk>& header);
 
 template<typename T>
 const Ptr<T> removeProtocolHeader(Packet *packet)

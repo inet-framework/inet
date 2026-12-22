@@ -16,7 +16,7 @@ namespace quic {
 
 class Dplpmtud;
 
-class DplpmtudProbePacket: public QuicPacket {
+class INET_API DplpmtudProbePacket: public QuicPacket {
 public:
     DplpmtudProbePacket(std::string name, Dplpmtud *dplpmtud);
     virtual ~DplpmtudProbePacket();

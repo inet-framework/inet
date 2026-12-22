@@ -15,7 +15,7 @@
 namespace inet {
 namespace quic {
 
-class FlowController {
+class INET_API FlowController {
 public:
     FlowController(uint64_t maxDataOffset, Statistics *stats);
     virtual ~FlowController();
@@ -46,7 +46,7 @@ protected:
     simsignal_t blockFrameOffsetStat;
 };
 
-class ConnectionFlowController: public FlowController {
+class INET_API ConnectionFlowController: public FlowController {
 public:
     ConnectionFlowController(uint64_t kDefaultStreamWindowSize, Statistics *stats);
     ~ConnectionFlowController();
@@ -54,7 +54,7 @@ public:
     virtual QuicFrame *generateDataBlockFrame();
 };
 
-class StreamFlowController: public FlowController {
+class INET_API StreamFlowController: public FlowController {
 public:
     StreamFlowController(uint64_t streamId, uint64_t kDefaultStreamWindowSize, Statistics *stats);
     ~StreamFlowController();

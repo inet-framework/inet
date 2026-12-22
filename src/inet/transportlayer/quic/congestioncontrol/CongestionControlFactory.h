@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class CongestionControlFactory {
+class INET_API CongestionControlFactory {
 public:
     ~CongestionControlFactory() { }
 

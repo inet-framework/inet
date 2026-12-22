@@ -18,7 +18,7 @@ namespace quic {
 
 class PmtuValidator;
 
-class Path {
+class INET_API Path {
 public:
     Path(Connection *connection, L3Address localAddr, uint16_t localPort, L3Address remoteAddr, uint16_t remotePort, bool useDplpmtud, Statistics *connStats);
     virtual ~Path();

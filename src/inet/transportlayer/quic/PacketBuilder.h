@@ -24,7 +24,7 @@ namespace quic {
 class ReceivedPacketsAccountant;
 class IScheduler;
 
-class PacketBuilder {
+class INET_API PacketBuilder {
 public:
     PacketBuilder(std::vector<QuicFrame*> *controlQueue, IScheduler *scheduler, ReceivedPacketsAccountant *receivedPacketsAccountant[]);
     virtual ~PacketBuilder();

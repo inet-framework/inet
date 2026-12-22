@@ -51,7 +51,7 @@ class INET_API GpsrNeighborTable
 
     simtime_t getOldestNeighbor() const;
 
-    friend std::ostream& operator<<(std::ostream& o, const GpsrNeighborTable& t);
+    friend INET_API std::ostream& operator<<(std::ostream& o, const GpsrNeighborTable& t);
 };
 
 } // namespace inet

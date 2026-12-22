@@ -21,7 +21,7 @@ namespace eigrp {
 /**
  * Table with disabled EIGRP interfaces. Used to store the settings of interfaces.
  */
-class EigrpDisabledInterfaces
+class INET_API EigrpDisabledInterfaces
 {
   protected:
     std::vector<EigrpInterface *> ifVector;

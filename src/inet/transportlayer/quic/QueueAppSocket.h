@@ -12,7 +12,7 @@
 namespace inet {
 namespace quic {
 
-class QueueAppSocket: public AppSocket {
+class INET_API QueueAppSocket: public AppSocket {
 public:
     QueueAppSocket(Quic *quicSimpleMod);
     virtual ~QueueAppSocket();

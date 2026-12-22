@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class RRScheduler: public IScheduler {
+class INET_API RRScheduler: public IScheduler {
 public:
     using IScheduler::IScheduler;
     virtual ~RRScheduler() {}

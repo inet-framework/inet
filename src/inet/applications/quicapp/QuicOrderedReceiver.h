@@ -16,7 +16,7 @@ using namespace omnetpp;
 
 namespace inet {
 
-class QuicOrderedReceiver : public ApplicationBase, public QuicSocket::ICallback
+class INET_API QuicOrderedReceiver : public ApplicationBase, public QuicSocket::ICallback
 {
 public:
   ~QuicOrderedReceiver();

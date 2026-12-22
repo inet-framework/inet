@@ -182,18 +182,18 @@ class INET_API Ospfv3SpfVertex
 };
 
 // unsigned int calculateLSASize(const Ospfv3Lsa *lsaC);
-B calculateLSASize(const Ospfv3RouterLsa *routerLSA);
-B calculateLSASize(const Ospfv3NetworkLsa *networkLSA);
-B calculateLSASize(const Ospfv3InterAreaPrefixLsa *prefixLSA);
-B calculateLSASize(const Ospfv3LinkLsa *linkLSA);
-B calculateLSASize(const Ospfv3IntraAreaPrefixLsa *prefixLSA);
+INET_API B calculateLSASize(const Ospfv3RouterLsa *routerLSA);
+INET_API B calculateLSASize(const Ospfv3NetworkLsa *networkLSA);
+INET_API B calculateLSASize(const Ospfv3InterAreaPrefixLsa *prefixLSA);
+INET_API B calculateLSASize(const Ospfv3LinkLsa *linkLSA);
+INET_API B calculateLSASize(const Ospfv3IntraAreaPrefixLsa *prefixLSA);
 
-std::ostream& operator<<(std::ostream& ostr, const Ospfv3LsaHeader& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv3LsaHeader& lsa);
 inline std::ostream& operator<<(std::ostream& ostr, const Ospfv3Lsa& lsa) { ostr << lsa.getHeader(); return ostr; }
-std::ostream& operator<<(std::ostream& ostr, const Ospfv3NetworkLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv3RouterLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv3InterAreaPrefixLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv3AsExternalLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv3NetworkLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv3RouterLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv3InterAreaPrefixLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv3AsExternalLsa& lsa);
 
 } // namespace ospfv3
 } // namespace inet

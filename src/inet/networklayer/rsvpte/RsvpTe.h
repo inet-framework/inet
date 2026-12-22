@@ -284,18 +284,18 @@ class INET_API RsvpTe : public RoutingProtocolBase, public IScriptable
     virtual void processCommand(const cXMLElement& node) override;
 };
 
-bool operator==(const SessionObj& a, const SessionObj& b);
-bool operator!=(const SessionObj& a, const SessionObj& b);
+INET_API bool operator==(const SessionObj& a, const SessionObj& b);
+INET_API bool operator!=(const SessionObj& a, const SessionObj& b);
 
-bool operator==(const FilterSpecObj& a, const FilterSpecObj& b);
-bool operator!=(const FilterSpecObj& a, const FilterSpecObj& b);
+INET_API bool operator==(const FilterSpecObj& a, const FilterSpecObj& b);
+INET_API bool operator!=(const FilterSpecObj& a, const FilterSpecObj& b);
 
-bool operator==(const SenderTemplateObj& a, const SenderTemplateObj& b);
-bool operator!=(const SenderTemplateObj& a, const SenderTemplateObj& b);
+INET_API bool operator==(const SenderTemplateObj& a, const SenderTemplateObj& b);
+INET_API bool operator!=(const SenderTemplateObj& a, const SenderTemplateObj& b);
 
-std::ostream& operator<<(std::ostream& os, const SessionObj& a);
-std::ostream& operator<<(std::ostream& os, const SenderTemplateObj& a);
-std::ostream& operator<<(std::ostream& os, const FlowSpecObj& a);
+INET_API std::ostream& operator<<(std::ostream& os, const SessionObj& a);
+INET_API std::ostream& operator<<(std::ostream& os, const SenderTemplateObj& a);
+INET_API std::ostream& operator<<(std::ostream& os, const FlowSpecObj& a);
 
 } // namespace inet
 

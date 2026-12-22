@@ -13,7 +13,7 @@
 namespace inet {
 namespace queueing {
 
-class BackPressureBasedFilter : public PacketFilterBase, public TransparentProtocolRegistrationListener
+class INET_API BackPressureBasedFilter : public PacketFilterBase, public TransparentProtocolRegistrationListener
 {
   protected:
     virtual bool canPushSomePacket(const cGate *gate) const override { return true; }

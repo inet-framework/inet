@@ -12,7 +12,7 @@
 namespace inet {
 namespace quic {
 
-class CloseConnectionState: public ConnectionState {
+class INET_API CloseConnectionState: public ConnectionState {
 public:
     CloseConnectionState(Connection *context) : ConnectionState(context) {
         name = "Close";

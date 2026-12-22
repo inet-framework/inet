@@ -21,7 +21,7 @@ namespace quic {
 class DplpmtudState;
 class Path;
 
-class Dplpmtud {
+class INET_API Dplpmtud {
 public:
     static const int MAX_IP_PACKET_SIZE = (1<<16);
 

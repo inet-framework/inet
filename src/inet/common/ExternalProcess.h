@@ -12,7 +12,7 @@
 
 namespace inet {
 
-class ExternalProcess : public SimpleModule, public RealTimeScheduler::ICallback
+class INET_API ExternalProcess : public SimpleModule, public RealTimeScheduler::ICallback
 {
   private:
     // parameters

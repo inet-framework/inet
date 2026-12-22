@@ -9,7 +9,7 @@
 
 namespace inet {
 
-class ModuleDump : public cSimpleModule
+class INET_API ModuleDump : public cSimpleModule
 {
   protected:
     bool printClassNames = false;

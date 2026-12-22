@@ -24,7 +24,7 @@ struct timeSize {
     int size;
 };
 
-class PmtuValidator {
+class INET_API PmtuValidator {
 public:
     PmtuValidator(Path *path, Statistics *stats);
     PmtuValidator(PmtuValidator *copy);

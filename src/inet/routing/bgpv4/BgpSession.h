@@ -127,7 +127,7 @@ public:
     bool isRouteExcluded(const IRoute& rtEntry) const { return bgpRouter.isRouteExcluded(rtEntry); }
 };
 
-std::ostream& operator<<(std::ostream& out, const BgpSession& entry);
+INET_API std::ostream& operator<<(std::ostream& out, const BgpSession& entry);
 
 } // namespace bgp
 } // namespace inet

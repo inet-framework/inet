@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudStateBase: public DplpmtudState {
+class INET_API DplpmtudStateBase: public DplpmtudState {
 public:
     DplpmtudStateBase(Dplpmtud *context);
     virtual ~DplpmtudStateBase();

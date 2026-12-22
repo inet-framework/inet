@@ -82,7 +82,7 @@ class INET_API BindingUpdateList : public SimpleModule
         virtual ~BindingUpdateListEntry() {}
     };
 
-    friend std::ostream& operator<<(std::ostream& os, const BindingUpdateListEntry& bul);
+    friend INET_API std::ostream& operator<<(std::ostream& os, const BindingUpdateListEntry& bul);
     typedef std::map<Ipv6Address, BindingUpdateListEntry> BindingUpdateList6;
     BindingUpdateList6 bindingUpdateList;
 

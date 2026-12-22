@@ -7,12 +7,14 @@
 #ifndef INET_TRANSPORTLAYER_QUIC_PACKET_CONNECTIONID_H_
 #define INET_TRANSPORTLAYER_QUIC_PACKET_CONNECTIONID_H_
 
+#include "inet/common/INETDefs.h"
+
 #include <stdint.h>
 
 namespace inet {
 namespace quic {
 
-class ConnectionId {
+class INET_API ConnectionId {
 public:
     ConnectionId(uint64_t id, uint8_t length);
     ConnectionId(uint64_t id);

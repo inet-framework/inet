@@ -45,7 +45,7 @@ class INET_API BitVector
     unsigned int getNumberOfBytes() const { return bytes.size(); }
     const std::vector<uint8_t>& getBytes() const { return bytes; }
     int computeHammingDistance(const BitVector& u) const;
-    friend std::ostream& operator<<(std::ostream& out, const BitVector& bitVector);
+    friend INET_API std::ostream& operator<<(std::ostream& out, const BitVector& bitVector);
     BitVector& operator=(const BitVector& rhs);
     bool operator==(const BitVector& rhs) const;
     bool operator!=(const BitVector& rhs) const;

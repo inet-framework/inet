@@ -18,7 +18,7 @@ namespace inet {
  * routing tables, etc. See also ExternalApp, ExternalProcess, ExternalEnvironment
  * modules.
  */
-class UnsharedNamespaceInitializer : public omnetpp::cISimulationLifecycleListener
+class INET_API UnsharedNamespaceInitializer : public omnetpp::cISimulationLifecycleListener
 {
   public:
     static UnsharedNamespaceInitializer *singleton;

@@ -31,7 +31,7 @@ class INET_API Ieee8022Llc : public OperationalBase, public DefaultProtocolRegis
             : socketId(socketId), localSap(localSap), remoteSap(remoteSap) {}
     };
 
-    friend std::ostream& operator<<(std::ostream& o, const SocketDescriptor& t);
+    friend INET_API std::ostream& operator<<(std::ostream& o, const SocketDescriptor& t);
 
     std::set<const Protocol *> upperProtocols; // where to send packets after decapsulation
     std::map<int, SocketDescriptor *> socketIdToSocketDescriptor;

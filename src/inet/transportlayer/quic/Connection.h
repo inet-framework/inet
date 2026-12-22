@@ -55,7 +55,7 @@ enum TimerType
     //QUIC_T_SEND
 };
 
-class Connection
+class INET_API Connection
 {
   public:
     Connection(Quic *quicSimpleMod, UdpSocket *udpSocket, AppSocket *appSocket, L3Address remoteAddr, uint16_t remotePort, uint64_t srcConnectionId);

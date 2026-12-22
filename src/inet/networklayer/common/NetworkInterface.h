@@ -401,7 +401,7 @@ class INET_API NetworkInterface : public queueing::PacketProcessorBase, public q
     //@}
 };
 
-std::ostream& operator<<(std::ostream& o, NetworkInterface::State);
+INET_API std::ostream& operator<<(std::ostream& o, NetworkInterface::State);
 
 /**
  * Find the nic module (inside the networkNode) containing the given module.

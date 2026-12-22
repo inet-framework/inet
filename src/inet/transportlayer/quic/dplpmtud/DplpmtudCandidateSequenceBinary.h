@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudCandidateSequenceBinary: public DplpmtudCandidateSequence {
+class INET_API DplpmtudCandidateSequenceBinary: public DplpmtudCandidateSequence {
 public:
     DplpmtudCandidateSequenceBinary(int minPmtu, int maxPmtu, int stepSize);
     virtual ~DplpmtudCandidateSequenceBinary();

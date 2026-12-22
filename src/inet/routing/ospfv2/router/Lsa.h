@@ -149,14 +149,14 @@ class INET_API AsExternalLsa : public Ospfv2AsExternalLsa,
 /**
  * Returns true if leftLSA is older than rightLSA.
  */
-bool operator<(const Ospfv2LsaHeader& leftLSA, const Ospfv2LsaHeader& rightLSA);
+INET_API bool operator<(const Ospfv2LsaHeader& leftLSA, const Ospfv2LsaHeader& rightLSA);
 
 /**
  * Returns true if leftLSA is the same age as rightLSA.
  */
-bool operator==(const Ospfv2LsaHeader& leftLSA, const Ospfv2LsaHeader& rightLSA);
+INET_API bool operator==(const Ospfv2LsaHeader& leftLSA, const Ospfv2LsaHeader& rightLSA);
 
-bool operator==(const Ospfv2Options& leftOptions, const Ospfv2Options& rightOptions);
+INET_API bool operator==(const Ospfv2Options& leftOptions, const Ospfv2Options& rightOptions);
 
 inline bool operator!=(const Ospfv2Options& leftOptions, const Ospfv2Options& rightOptions)
 {
@@ -175,23 +175,23 @@ inline bool operator!=(const NextHop& leftHop, const NextHop& rightHop)
     return !(leftHop == rightHop);
 }
 
-B calculateLSASize(const Ospfv2Lsa *lsa);
-B calculateLsaSize(const Ospfv2RouterLsa& lsa);
-B calculateLsaSize(const Ospfv2NetworkLsa& lsa);
-B calculateLsaSize(const Ospfv2SummaryLsa& lsa);
-B calculateLsaSize(const Ospfv2AsExternalLsa& lsa);
+INET_API B calculateLSASize(const Ospfv2Lsa *lsa);
+INET_API B calculateLsaSize(const Ospfv2RouterLsa& lsa);
+INET_API B calculateLsaSize(const Ospfv2NetworkLsa& lsa);
+INET_API B calculateLsaSize(const Ospfv2SummaryLsa& lsa);
+INET_API B calculateLsaSize(const Ospfv2AsExternalLsa& lsa);
 
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2LsaRequest& lsaReq);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2LsaHeader& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2Lsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2NetworkLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2TosData& tos);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2Link& link);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2RouterLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2SummaryLsa& lsa);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2ExternalTosInfo& tos);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2AsExternalLsaContents& contents);
-std::ostream& operator<<(std::ostream& ostr, const Ospfv2AsExternalLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2LsaRequest& lsaReq);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2LsaHeader& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2Lsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2NetworkLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2TosData& tos);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2Link& link);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2RouterLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2SummaryLsa& lsa);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2ExternalTosInfo& tos);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2AsExternalLsaContents& contents);
+INET_API std::ostream& operator<<(std::ostream& ostr, const Ospfv2AsExternalLsa& lsa);
 
 } // namespace ospfv2
 

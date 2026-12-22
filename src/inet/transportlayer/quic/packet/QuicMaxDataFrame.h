@@ -14,7 +14,7 @@
 namespace inet {
 namespace quic {
 
-class QuicMaxDataFrame: public QuicFrame{
+class INET_API QuicMaxDataFrame: public QuicFrame{
 
 public:
     QuicMaxDataFrame(Connection *connection, uint64_t maxReceiveOffset);

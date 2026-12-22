@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class NoCongestionController: public ICongestionController {
+class INET_API NoCongestionController: public ICongestionController {
 public:
     NoCongestionController();
     virtual ~NoCongestionController();

@@ -32,7 +32,7 @@ class INET_API GpsrPositionTable
 
     void clear();
 
-    friend std::ostream& operator<<(std::ostream& o, const GpsrPositionTable& t);
+    friend INET_API std::ostream& operator<<(std::ostream& o, const GpsrPositionTable& t);
 };
 
 } // namespace inet

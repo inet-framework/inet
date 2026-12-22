@@ -136,7 +136,7 @@ class INET_API PimDm : public PimBase, protected cListener
         void updateRoute();
     };
 
-    friend std::ostream& operator<<(std::ostream& out, const PimDm::Route& sourceGroup);
+    friend INET_API std::ostream& operator<<(std::ostream& out, const PimDm::Route& sourceGroup);
 
     typedef std::map<SourceAndGroup, Route *> RoutingTable;
 

@@ -12,7 +12,7 @@
 
 namespace inet {
 
-class ExternalEnvironment : public SimpleModule
+class INET_API ExternalEnvironment : public SimpleModule
 {
   protected:
     const char *networkNamespace = nullptr;

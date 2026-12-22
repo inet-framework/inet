@@ -13,7 +13,7 @@
 namespace inet {
 namespace quic {
 
-class DplpmtudCandidateSequenceDown: public DplpmtudCandidateSequence {
+class INET_API DplpmtudCandidateSequenceDown: public DplpmtudCandidateSequence {
 public:
     DplpmtudCandidateSequenceDown(int minPmtu, int maxPmtu, int stepSize);
     virtual ~DplpmtudCandidateSequenceDown();

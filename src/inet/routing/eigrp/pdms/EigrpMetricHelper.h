@@ -20,12 +20,12 @@
 #include "inet/routing/eigrp/tables/EigrpInterfaceTable.h"
 namespace inet {
 namespace eigrp {
-bool operator==(const EigrpKValues& k1, const EigrpKValues& k2);
+INET_API bool operator==(const EigrpKValues& k1, const EigrpKValues& k2);
 
 /**
  * Class for EIGRP metric computation.
  */
-class EigrpMetricHelper
+class INET_API EigrpMetricHelper
 {
   private:
     // Constants for metric computation

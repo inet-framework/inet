@@ -52,7 +52,7 @@ class INET_API MessageDispatcher :
                 return servicePrimitive < other.servicePrimitive;
         }
 
-        friend std::ostream& operator<<(std::ostream& out, const MessageDispatcher::Key& foo);
+        friend INET_API std::ostream& operator<<(std::ostream& out, const MessageDispatcher::Key& foo);
     };
 
   protected:

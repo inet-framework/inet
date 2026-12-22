@@ -38,7 +38,7 @@ class INET_API SelfDoc
     static std::string gateInfo(cGate *gate);
 };
 
-extern OPP_THREAD_LOCAL SelfDoc globalSelfDoc;
+extern INET_API OPP_THREAD_LOCAL SelfDoc globalSelfDoc;
 
 class INET_API SelfDocTempOffClass
 {
