@@ -1,0 +1,99 @@
+%description:
+Tests the choice of the dominant knife edge of a terrain profile, findDominantKnifeEdge():
+the point with the largest Fresnel parameter v = h * sqrt(2 (d1 + d2) / (lambda d1 d2))
+relative to two reference points. The wavelength is a common factor of all points, so the
+test compares g = h * sqrt((d1 + d2) / (d1 d2)).
+
+The antennas are 10 km apart, both at the height 100 m, so the line between them is level.
+The terrain is at 50 m, with two peaks: peak A in the middle of the path (d1 = d2 = 5000 m),
+and peak B near the first antenna (d1 = 500 m, d2 = 9500 m).
+
+For A, sqrt(10000 / (5000 * 5000)) = 0.02, and for B, sqrt(10000 / (500 * 9500)) = 0.045883.
+A point near an end of the path is in a narrower part of the Fresnel zone, so it counts
+2.29 times more than a point of the same height in the middle.
+
+- A at 130 m and B at 110 m: g(A) = 30 * 0.02 = 0.6, g(B) = 10 * 0.045883 = 0.459. A dominates.
+- A at 130 m and B at 115 m: g(B) = 15 * 0.045883 = 0.688 > 0.6. The lower peak dominates,
+  because it is closer to an end.
+- No point above the line, A at 90 m and B at 90 m: g(A) = -0.2, g(B) = -0.459. The dominant
+  point is the one that comes the closest to the line in terms of the Fresnel zone, A.
+
+%includes:
+#include <cmath>
+#include "inet/physicallayer/wireless/common/pathloss/KnifeEdgeDiffraction.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+// antennas at 100 m, terrain points every 500 m at 50 m, with the given heights at 500 m (B) and 5000 m (A)
+static DiffractionProfile makeProfile(double heightA, double heightB)
+{
+    DiffractionProfile profile;
+    profile.points.push_back({ m(0), m(100) });
+    for (int i = 1; i < 20; i++)
+        profile.points.push_back({ m(500.0 * i), m(i == 1 ? heightB : i == 10 ? heightA : 50) });
+    profile.points.push_back({ m(10000), m(100) });
+    return profile;
+}
+
+%activity:
+
+check(findDominantKnifeEdge(makeProfile(130, 110), 0, 20) == 10, "the higher peak in the middle dominates a much lower peak near the end");
+check(findDominantKnifeEdge(makeProfile(130, 115), 0, 20) == 1, "a lower peak near the end dominates a higher peak in the middle");
+check(findDominantKnifeEdge(makeProfile(90, 90), 0, 20) == 10, "without an obstruction, the point closest to the line in Fresnel zones dominates");
+check(findDominantKnifeEdge(makeProfile(50, 50), 0, 20) == 10, "over level terrain below a level line, the middle point dominates");
+
+// the edge of the dominant point, for the model
+{
+    auto profile = makeProfile(130, 115);
+    auto edge = computeKnifeEdge(profile, 0, findDominantKnifeEdge(profile, 0, 20), 20);
+    check(edge.height == m(15) && edge.distance1 == m(500) && edge.distance2 == m(9500), "the edge of the dominant point has its height above the line and its two distances");
+}
+
+// relative to other reference points: between the two peaks, the line runs from 115 m at 500 m to
+// 130 m at 5000 m, and the terrain at 50 m is 67 m to 78 m below it. All points are far below the
+// line, and the one that comes the closest in Fresnel zones is near the middle, where the zone is
+// the widest: for the points at 2000 m, 2500 m and 3000 m,
+//   g = (50 - 120)     * sqrt(4500 / (1500 * 3000)) = -2.2136
+//   g = (50 - 121.667) * sqrt(4500 / (2000 * 2500)) = -2.1500
+//   g = (50 - 123.333) * sqrt(4500 / (2500 * 2000)) = -2.2000
+{
+    auto profile = makeProfile(130, 115);
+    check(findDominantKnifeEdge(profile, 1, 10) == 5, "between the two peaks, the point at 2500 m dominates");
+    auto edge = computeKnifeEdge(profile, 1, 5, 10);
+    check(std::fabs(edge.height.get<m>() - (50 - (115 + 15.0 * 2000 / 4500))) < 1e-9 && edge.distance1 == m(2000) && edge.distance2 == m(2500), "and its edge is relative to the two peaks");
+}
+
+// ties and empty ranges
+{
+    auto profile = makeProfile(50, 50);
+    profile.points[5].height = profile.points[15].height = m(120); // the same g at 2500 m and at 7500 m
+    check(findDominantKnifeEdge(profile, 0, 20) == 5, "of two points with the same parameter, the first one is taken");
+    check(findDominantKnifeEdge(profile, 3, 4) == -1, "there is no dominant point between two neighbors");
+    DiffractionProfile antennas;
+    antennas.points.push_back({ m(0), m(100) });
+    antennas.points.push_back({ m(0), m(120) });
+    check(findDominantKnifeEdge(antennas, 0, 1) == -1, "a profile of the two antennas only has no dominant point");
+}
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

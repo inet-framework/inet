@@ -1,0 +1,201 @@
+%description:
+Tests the obstructions of a path, computeObstructions(), and the knife edges of the
+Epstein-Peterson method, computeEpsteinPetersonKnifeEdges().
+
+The obstructions are what a string rests on that is stretched over the terrain between the
+antennas. In the Epstein-Peterson method each obstruction is a knife edge between its two
+neighbors. The profiles of the test are 10 km long, with terrain points every 500 m, at
+50 m except where a case says otherwise. The antennas are at 100 m unless stated.
+
+Three peaks: 160 m at 2000 m, 150 m at 5000 m, 160 m at 8000 m. The string runs level at
+160 m from the first to the third peak, 10 m above the second one, so there are two
+obstructions. The first peak is an edge between the first antenna (0 m, 100 m) and the
+third peak (8000 m, 160 m): the line between them is at 100 + 60 * 2000 / 8000 = 115 m, so
+h = 45 m, d1 = 2000 m, d2 = 6000 m. By symmetry the third peak has h = 45 m, d1 = 6000 m,
+d2 = 2000 m, between the first peak and the second antenna.
+
+A rounded hilltop: five consecutive points at 4000 ... 6000 m with the heights 156, 159,
+160, 159, 156 m. The slopes between them fall from 0.006 to -0.006, and the slope from the
+first antenna to the first of them is 56 / 4000 = 0.014, so all five are corners of the
+string. They are one obstruction. The string arrives with the slope 0.014 and leaves with
+-0.014, and the two straight parts meet at 5000 m, at 100 + 0.014 * 5000 = 170 m: 10 m above
+the top of the hill. The edge is h = 70 m, d1 = d2 = 5000 m.
+
+The same hilltop with the second antenna at 130 m: the string leaves with the slope
+(130 - 156) / 4000 = -0.0065. The two straight parts meet where
+100 + 0.014 d = 156 - 0.0065 (d - 6000), at d = 95 / 0.0205 = 4634.146 m, at the height
+164.878 m. The line between the antennas is at 100 + 0.003 * 4634.146 = 113.902 m there, so
+h = 50.976 m, d1 = 4634.146 m, d2 = 5365.854 m.
+
+A plateau: the five points at 4000 ... 6000 m all at 160 m. The string bends at the first
+and at the last of them and lies on the three between. It is one obstruction; the string
+arrives with the slope 60 / 4000 = 0.015 and leaves with -0.015, and the two parts meet at
+5000 m, at 175 m: h = 75 m, d1 = d2 = 5000 m.
+
+A straight slope: the points at 2000 ... 4000 m are on the line from the first antenna to
+a peak of 180 m at 4000 m (140, 150, 160, 170, 180 m). The string lies on that slope, and
+bends at the peak only. The run of five points is one obstruction, with its vertex at the
+peak: h = 80 m, d1 = 4000 m, d2 = 6000 m, as if the points of the slope were not there.
+
+%includes:
+#include <cmath>
+#include "inet/physicallayer/wireless/common/pathloss/KnifeEdgeDiffraction.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance; }
+
+static bool isEdge(const KnifeEdge& edge, double height, double distance1, double distance2, double tolerance = 1e-9)
+{
+    return close(edge.height.get<m>(), height, tolerance) && close(edge.distance1.get<m>(), distance1, tolerance) && close(edge.distance2.get<m>(), distance2, tolerance);
+}
+
+static bool isPoint(const DiffractionProfile::Point& point, double distance, double height, double tolerance = 1e-9)
+{
+    return close(point.distance.get<m>(), distance, tolerance) && close(point.height.get<m>(), height, tolerance);
+}
+
+// antennas at the given heights 10 km apart, terrain points every 500 m at 50 m, except for the given ones
+static DiffractionProfile makeProfile(double firstHeight, double lastHeight, std::vector<std::pair<int, double>> heights)
+{
+    DiffractionProfile profile;
+    profile.points.push_back({ m(0), m(firstHeight) });
+    for (int i = 1; i < 20; i++)
+        profile.points.push_back({ m(500.0 * i), m(50) });
+    profile.points.push_back({ m(10000), m(lastHeight) });
+    for (auto& height : heights)
+        profile.points[height.first].height = m(height.second);
+    return profile;
+}
+
+%activity:
+
+// three peaks, the middle one under the string
+{
+    auto profile = makeProfile(100, 100, { { 4, 160 }, { 10, 150 }, { 16, 160 } });
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 2 && isPoint(obstructions[0], 2000, 160) && isPoint(obstructions[1], 8000, 160), "three peaks: the obstructions are the first and the third peak");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 2, "three peaks: two edges");
+    check(edges.size() == 2 && isEdge(edges[0], 45, 2000, 6000), "the first peak is an edge between the first antenna and the third peak");
+    check(edges.size() == 2 && isEdge(edges[1], 45, 6000, 2000), "the third peak is an edge between the first peak and the second antenna");
+}
+
+// three peaks that are all obstructions: the middle one is measured between the other two
+{
+    auto profile = makeProfile(100, 100, { { 4, 160 }, { 10, 190 }, { 16, 160 } });
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 3, "three peaks on the string: three edges");
+    // first peak between (0, 100) and (5000, 190): the line is at 136 m; middle peak between the two 160 m peaks
+    check(edges.size() == 3 && isEdge(edges[0], 24, 2000, 3000) && isEdge(edges[1], 30, 3000, 3000) && isEdge(edges[2], 24, 3000, 2000), "each edge is measured between its two neighbors");
+}
+
+// one peak: the edge of the single knife-edge model
+{
+    auto profile = makeProfile(100, 100, { { 8, 120 } });
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 20, 4000, 6000), "one peak: one edge between the antennas");
+    int dominant = findDominantKnifeEdge(profile, 0, 20);
+    check(dominant == 8 && edges.size() == 1 && isEdge(edges[0], computeKnifeEdge(profile, 0, dominant, 20).height.get<m>(), 4000, 6000), "and it is the dominant edge of the profile");
+}
+
+// no obstruction: the dominant terrain point
+{
+    auto profile = makeProfile(100, 100, { { 1, 90 }, { 10, 90 } });
+    check(computeObstructions(profile).empty(), "terrain below the line: no obstruction");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], -10, 5000, 5000), "terrain below the line: the point closest to the line in Fresnel zones");
+    DiffractionProfile antennas;
+    antennas.points.push_back({ m(0), m(100) });
+    antennas.points.push_back({ m(1000), m(100) });
+    check(computeObstructions(antennas).empty() && computeEpsteinPetersonKnifeEdges(antennas).empty(), "no terrain points: no edge");
+}
+
+// a rounded hilltop of five consecutive points is one obstruction
+{
+    auto profile = makeProfile(100, 100, { { 8, 156 }, { 9, 159 }, { 10, 160 }, { 11, 159 }, { 12, 156 } });
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 1 && isPoint(obstructions[0], 5000, 170), "a rounded hilltop: one obstruction, where the two straight parts of the string meet");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 70, 5000, 5000), "a rounded hilltop: one edge");
+
+    profile = makeProfile(100, 130, { { 8, 156 }, { 9, 159 }, { 10, 160 }, { 11, 159 }, { 12, 156 } });
+    obstructions = computeObstructions(profile);
+    check(obstructions.size() == 1 && isPoint(obstructions[0], 4634.146, 164.878, 1e-3), "a rounded hilltop under a rising line of sight: the vertex is at 4634.146 m, 164.878 m");
+    edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 50.976, 4634.146, 5365.854, 1e-3), "and its edge is 50.976 m above the line between the antennas");
+}
+
+// two rounded hilltops are two obstructions
+{
+    auto profile = makeProfile(100, 100, { { 3, 158 }, { 4, 160 }, { 5, 158 }, { 15, 158 }, { 16, 160 }, { 17, 158 } });
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 2, "two rounded hilltops: two obstructions");
+    // The string arrives at the first sample of the first hilltop (1500 m, 158 m) with the slope 58 / 1500,
+    // bends there and at the top (2000 m, 160 m), and runs level at 160 m to the top of the second hilltop;
+    // the third sample of each hilltop is 2 m below it. The run of the first hilltop is its first two
+    // samples. The arriving part, 158 + (58 / 1500) (d - 1500), reaches the level of the leaving part,
+    // 160 m, at d = 1500 + 2 * 1500 / 58 = 1551.724 m. The second hilltop mirrors the first one.
+    check(obstructions.size() == 2 && isPoint(obstructions[0], 1551.724, 160, 1e-3) && isPoint(obstructions[1], 8448.276, 160, 1e-3), "the vertices are where the straight parts of the string meet");
+    check(obstructions.size() == 2 && close(obstructions[0].distance.get<m>() + obstructions[1].distance.get<m>(), 10000, 1e-6) && close(obstructions[0].height.get<m>(), obstructions[1].height.get<m>(), 1e-9), "the two vertices mirror each other");
+}
+
+// a plateau is one obstruction
+{
+    auto profile = makeProfile(100, 100, { { 8, 160 }, { 9, 160 }, { 10, 160 }, { 11, 160 }, { 12, 160 } });
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 1 && isPoint(obstructions[0], 5000, 175), "a plateau: one obstruction, with its vertex above the middle");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 75, 5000, 5000), "a plateau: one edge");
+}
+
+// a straight slope that the string lies on belongs to the obstruction at its top
+{
+    auto profile = makeProfile(100, 100, { { 4, 140 }, { 5, 150 }, { 6, 160 }, { 7, 170 }, { 8, 180 } });
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 1 && isPoint(obstructions[0], 4000, 180, 1e-6), "a straight slope up to a peak: one obstruction, at the peak");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 80, 4000, 6000, 1e-6), "a straight slope up to a peak: the edge of the peak alone");
+
+    // rounding errors in the points of the slope do not turn them into edges of their own
+    profile = makeProfile(100, 100, { { 4, 140 - 1e-9 }, { 5, 150 + 1e-9 }, { 6, 160 - 2e-9 }, { 7, 170 + 1e-9 }, { 8, 180 } });
+    edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 80, 4000, 6000, 1e-3), "a slope that is straight to within rounding errors: still the edge of the peak alone");
+
+    // a point that is clearly below the string divides the run, but takes no part itself
+    profile = makeProfile(100, 100, { { 4, 140 }, { 5, 150 }, { 6, 159 }, { 7, 170 }, { 8, 180 } });
+    obstructions = computeObstructions(profile);
+    check(obstructions.size() == 2, "a point 1 m below the string divides the points on it into two obstructions");
+}
+
+// antennas on a flat ground: the string lies on all of it, and the single obstruction is on the line of sight
+{
+    auto profile = makeProfile(50, 50, {});
+    auto obstructions = computeObstructions(profile);
+    check(obstructions.size() == 1 && isPoint(obstructions[0], 5000, 50), "terrain on the line between the antennas: one obstruction on the line");
+    auto edges = computeEpsteinPetersonKnifeEdges(profile);
+    check(edges.size() == 1 && isEdge(edges[0], 0, 5000, 5000), "and its edge has the height 0");
+}
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

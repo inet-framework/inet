@@ -140,6 +140,16 @@ of parameters:
 
 -  :ned:`NakagamiFading` further refines the above two models for cellular systems.
 
+-  :ned:`TerrainLineOfSightPathLoss` blocks a signal completely when the terrain rises above the line between the two antennas.
+
+-  :ned:`SingleKnifeEdgePathLoss` models diffraction over the terrain as diffraction over its single dominant obstacle.
+
+-  :ned:`BullingtonPathLoss` replaces all obstacles of the terrain by one equivalent knife edge, with the Bullington method of ITU-R P.526.
+
+-  :ned:`EpsteinPetersonPathLoss` adds up the knife-edge losses of all obstacles of the terrain, each measured between its two neighbors.
+
+-  :ned:`DeygoutPathLoss` adds the knife-edge losses of the main obstacle of the terrain and of one secondary obstacle on each side of it.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 
@@ -149,6 +159,30 @@ The following example replaces the default free-space path loss model with log n
    :start-after: !PathLossConfigurationExample
    :end-before: !End
    :name: Path loss configuration example
+
+The terrain-aware path loss models take the terrain between the transmitter
+and the receiver from the ground model of the physical environment (see
+:ref:`ug:sec:environment:ground-models`). For each reception, the ground
+supplies the profile of the terrain along the path between the two antennas.
+With :ned:`ElevationMapGround`, the terrain comes from elevation data files:
+
+.. code-block:: ini
+
+   *.physicalEnvironment.ground.typename = "ElevationMapGround"
+   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]
+   *.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
+
+The loss of these models is the free-space path loss and the loss that the
+terrain adds to it. The knife-edge models compute that loss from the Fresnel
+diffraction parameter of an obstacle, which depends on the frequency, with
+the formulas of Recommendation ITU-R P.526; they also give the loss of a
+path whose line of sight the terrain comes close to. They account for the bending of radio rays in the
+atmosphere with the usual effective Earth radius, 4/3 of the real one by
+default. An antenna that is below the terrain is an error; note that nodes
+are not placed on the terrain automatically, so the mobility model of each
+node must give it an altitude above the ground. The terrain and the physical
+objects of the environment are independent: the loss that an obstacle loss
+model computes for buildings applies in addition to the terrain loss.
 
 .. _ug:sec:medium:obstacle-loss-models:
 

@@ -1,0 +1,113 @@
+%description:
+Tests the reader of SRTM HGT tiles, readSrtmHgtElevationGrid().
+
+A HGT tile holds 16-bit big-endian signed elevations, row by row from north to south, for
+a square of one degree. The test generates a tile of 1201 x 1201 samples (3 arc-second)
+in memory, in which the sample of row r and column c has the value 100 * (r % 100) +
+(c % 100), so each checked value tells its row and its column. With that value a reader
+that swapped the two bytes, the rows or the two axes gives a different number: the value
+507 of row 5 and column 7 would be -1279 with the bytes swapped. One sample is the
+missing-data value -32768, and one is negative.
+
+The tile name gives the south-west corner: N47E019 is the square from latitude 47 to 48
+and from longitude 19 to 20, and S01W002 is the square from latitude -1 to 0 and from
+longitude -2 to -1. The 1201 samples of a row span one degree, so the step is 1/1200 degree.
+
+%includes:
+#include <cmath>
+#include <sstream>
+#include "inet/environment/ground/ElevationGrid.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicalenvironment;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b) { return std::fabs(a - b) <= 1e-6; }
+
+static std::string makeTile(int size)
+{
+    std::string bytes((size_t)size * size * 2, '\0');
+    for (int r = 0; r < size; r++) {
+        for (int c = 0; c < size; c++) {
+            int value = 100 * (r % 100) + (c % 100);
+            if (r == 10 && c == 20)
+                value = -32768;
+            if (r == 30 && c == 40)
+                value = -5;
+            bytes[((size_t)r * size + c) * 2] = (char)((value >> 8) & 0xFF);
+            bytes[((size_t)r * size + c) * 2 + 1] = (char)(value & 0xFF);
+        }
+    }
+    return bytes;
+}
+
+static bool readThrows(const std::string& bytes, const char *tileName, const char *text)
+{
+    try {
+        std::istringstream stream(bytes);
+        readSrtmHgtElevationGrid(stream, tileName);
+    }
+    catch (cRuntimeError& e) {
+        return std::string(e.what()).find(text) != std::string::npos;
+    }
+    return false;
+}
+
+%activity:
+
+std::string bytes = makeTile(1201);
+std::istringstream stream(bytes);
+ElevationGrid grid = readSrtmHgtElevationGrid(stream, "N47E019");
+
+check(grid.getNumRows() == 1201 && grid.getNumColumns() == 1201, "a tile of 2884802 bytes has 1201 x 1201 samples");
+check(close(grid.getNorthLatitude().get<deg>(), 48) && close(grid.getSouthLatitude().get<deg>(), 47), "N47 is the square from latitude 47 to 48");
+check(close(grid.getWestLongitude().get<deg>(), 19) && close(grid.getEastLongitude().get<deg>(), 20), "E019 is the square from longitude 19 to 20");
+check(close(grid.getLatitudeStep().get<deg>(), 1.0 / 1200) && close(grid.getLongitudeStep().get<deg>(), 1.0 / 1200), "the step is 1/1200 degree");
+
+// row r is at the latitude 48 - r/1200, column c is at the longitude 19 + c/1200
+check(close(grid.getElevation(deg(48), deg(19)).get<m>(), 0), "the first sample is the north-west corner");
+check(close(grid.getElevation(deg(48 - 5.0 / 1200), deg(19 + 7.0 / 1200)).get<m>(), 507), "the sample of row 5 and column 7 is 507: big-endian, rows from the north");
+check(close(grid.getElevation(deg(47), deg(20)).get<m>(), 0), "the last sample (row 1200, column 1200) is the south-east corner");
+check(close(grid.getElevation(deg(47), deg(19 + 99.0 / 1200)).get<m>(), 99), "the last row is the southern edge");
+check(close(grid.getElevation(deg(48 - 30.0 / 1200), deg(19 + 40.0 / 1200)).get<m>(), -5), "a negative elevation keeps its sign");
+
+bool missing = false;
+try {
+    grid.getElevation(deg(48 - 10.0 / 1200), deg(19 + 20.0 / 1200));
+}
+catch (cRuntimeError& e) {
+    missing = std::string(e.what()).find("missing sample") != std::string::npos;
+}
+check(missing, "the value -32768 is a missing sample");
+
+// the two negative signs of the tile name
+std::istringstream stream2(bytes);
+ElevationGrid grid2 = readSrtmHgtElevationGrid(stream2, "S01W002");
+check(close(grid2.getSouthLatitude().get<deg>(), -1) && close(grid2.getNorthLatitude().get<deg>(), 0), "S01 is the square from latitude -1 to 0");
+check(close(grid2.getWestLongitude().get<deg>(), -2) && close(grid2.getEastLongitude().get<deg>(), -1), "W002 is the square from longitude -2 to -1");
+
+// invalid input
+check(readThrows(std::string(100, '\0'), "N47E019", "100 bytes"), "data of another size is an error");
+check(readThrows(bytes, "X47E019", "Invalid SRTM HGT tile name"), "a tile name with a wrong letter is an error");
+check(readThrows(bytes, "N47E19", "Invalid SRTM HGT tile name"), "a tile name of a wrong length is an error");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

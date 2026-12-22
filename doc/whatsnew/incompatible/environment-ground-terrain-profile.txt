@@ -1,0 +1,9 @@
+A ground model supplies the terrain profile between two positions and the area it covers
+
+IGround has a new pure virtual method, computeTerrainProfile(), which returns the terrain along the path between two scene positions: samples of the distance along the ground and the terrain elevation, the heights of the two positions above the terrain, and the radius of the surface that the elevations are measured from. Path loss models that account for the terrain between a transmitter and a receiver use it.
+
+IGround also has a new pure virtual method getCoverage(), which returns the regions of the scene where the ground may have data, as polygons. A ground without bounds returns one rectangle with infinite coordinates. The terrain visualizer uses it to find the area to draw.
+
+FlatGround implements the profile with the two end points of its plane, and covers the whole plane. OsgEarthGround reports an error for a profile, because it has no implementation, and covers the whole plane. A ground model outside INET no longer compiles until it overrides both methods; the migration guide says how.
+
+Where a ground has no data, computeGroundProjection() and computeGroundNormal() now return a coordinate whose components are NaN, and VehicleMobility and TwoRayGroundReflection stop the simulation with an error when they get one. This changes OsgEarthGround: where its elevation query fails, the projection used to be the given position with its altitude unchanged, and it is now NaN, so a vehicle that leaves the elevation data of an osgEarth map stops the simulation instead of driving on at its last altitude.

@@ -1,0 +1,121 @@
+%description:
+Tests the contour lines of computeContourLines().
+
+The raster has 5 x 5 samples 10 m apart, at the centers of the cells of the area from
+(0, 0) to (50 m, 50 m). The terrain is a square pyramid: 100 m at the center sample
+(25 m, 25 m), 80 m on the ring around it, and 60 m on the outer ring. The scene z of each
+sample is its elevation plus 1000 m.
+
+At 90 m, the line is closed and crosses the four edges from the center sample half way:
+at (20, 25), (25, 20), (30, 25) and (25, 30), at the scene z of 1090 m. The four points and
+the repeated first point make 5 points.
+
+At 70 m, the line is a closed ring half way between the two rings. With the corner sample
+(45 m, 45 m) missing, the cell at that corner has no line, so the ring is open.
+
+The raster [100, 0; 0, 100] is a saddle. At 50 m the mean of the corners is 50 m, which is on
+the side of the corners at 100 m, so the two 100 m corners are connected and two short lines
+cut off the two 0 m corners.
+
+%includes:
+#include <cmath>
+#include "inet/visualizer/util/TerrainMap.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::visualizer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b) <= tolerance; }
+
+static TerrainRaster makePyramid()
+{
+    TerrainRaster raster;
+    raster.numColumns = 5;
+    raster.numRows = 5;
+    raster.areaMin = Coord(0, 0, 0);
+    raster.stepX = 10;
+    raster.stepY = 10;
+    for (int row = 0; row < 5; row++) {
+        for (int column = 0; column < 5; column++) {
+            int ring = std::max(std::abs(column - 2), std::abs(row - 2));
+            raster.elevations.push_back(100 - 20 * ring);
+            raster.sceneZs.push_back(1100 - 20 * ring);
+        }
+    }
+    return raster;
+}
+
+static bool contains(const std::vector<Coord>& line, double x, double y)
+{
+    for (auto& point : line)
+        if (close(point.x, x) && close(point.y, y))
+            return true;
+    return false;
+}
+
+%activity:
+
+TerrainRaster pyramid = makePyramid();
+auto lines = computeContourLines(pyramid, 90);
+check(lines.size() == 1, "one line at 90 m");
+if (lines.size() == 1) {
+    auto& line = lines[0];
+    check(line.size() == 5, "four points and the repeated first one");
+    check(close(line.front().x, line.back().x) && close(line.front().y, line.back().y), "the line is closed");
+    check(contains(line, 20, 25) && contains(line, 25, 20) && contains(line, 30, 25) && contains(line, 25, 30), "the line crosses the edges from the center half way");
+    bool levelZ = true;
+    for (auto& point : line)
+        levelZ = levelZ && close(point.z, 1090);
+    check(levelZ, "the points are at the scene z of the level");
+}
+
+lines = computeContourLines(pyramid, 70);
+check(lines.size() == 1 && close(lines[0].front().x, lines[0].back().x) && close(lines[0].front().y, lines[0].back().y), "one closed line at 70 m");
+
+pyramid.elevations[24] = NaN;
+pyramid.sceneZs[24] = NaN;
+lines = computeContourLines(pyramid, 70);
+check(lines.size() == 1, "one line at 70 m with a missing corner");
+if (lines.size() == 1)
+    check(!(close(lines[0].front().x, lines[0].back().x) && close(lines[0].front().y, lines[0].back().y)), "the line is open at the missing corner");
+
+TerrainRaster saddle;
+saddle.numColumns = 2;
+saddle.numRows = 2;
+saddle.areaMin = Coord(0, 0, 0);
+saddle.stepX = 10;
+saddle.stepY = 10;
+saddle.elevations = { 100, 0, 0, 100 };
+saddle.sceneZs = { 100, 0, 0, 100 };
+lines = computeContourLines(saddle, 50);
+check(lines.size() == 2 && lines[0].size() == 2 && lines[1].size() == 2, "two short lines in the saddle");
+if (lines.size() == 2) {
+    // the corner at (15, 5) is cut off by the line from (10, 5) to (15, 10)
+    bool found = false;
+    for (auto& line : lines)
+        found = found || (contains(line, 10, 5) && contains(line, 15, 10));
+    check(found, "a line cuts off the corner at 0 m with the largest x");
+}
+
+check(computeContourLines(pyramid, 200).empty(), "no line above the terrain");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

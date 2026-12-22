@@ -1,0 +1,94 @@
+%description:
+Tests the lookup of ElevationGrid: the elevation at a point is the bilinear interpolation
+of the four surrounding samples, the grid covers the rectangle of its samples with the
+borders included, and a missing sample is an error only where the interpolation needs it.
+
+The grid has 3 rows at the latitudes 48, 47.5 and 47 degrees and 3 columns at the
+longitudes 19, 19.5 and 20 degrees:
+
+            19     19.5   20
+    48      10     20     30
+    47.5    40     50     60
+    47      70     80     missing
+
+%includes:
+#include <cmath>
+#include "inet/environment/ground/ElevationGrid.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicalenvironment;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b) { return std::fabs(a - b) <= 1e-9; }
+
+static bool throws(const ElevationGrid& grid, double latitude, double longitude, const char *text)
+{
+    try {
+        grid.getElevation(deg(latitude), deg(longitude));
+    }
+    catch (cRuntimeError& e) {
+        return std::string(e.what()).find(text) != std::string::npos;
+    }
+    return false;
+}
+
+%activity:
+
+ElevationGrid grid(3, 3, deg(48), deg(19), deg(0.5), deg(0.5), { 10, 20, 30, 40, 50, 60, 70, 80, NaN });
+
+// at a sample, in the middle of an edge, and in the middle of a cell
+check(close(grid.getElevation(deg(47.5), deg(19.5)).get<m>(), 50), "the value at a sample is the sample");
+check(close(grid.getElevation(deg(48), deg(19.25)).get<m>(), 15), "the value in the middle of an edge is the mean of its two samples");
+check(close(grid.getElevation(deg(47.75), deg(19.25)).get<m>(), 30), "the value in the middle of a cell is the mean of its four samples");
+check(close(grid.getElevation(deg(47.9), deg(19.1)).get<m>(), 0.8 * (0.8 * 10 + 0.2 * 20) + 0.2 * (0.8 * 40 + 0.2 * 50)), "the value inside a cell is the bilinear interpolation");
+
+// the last row and the last column have no cell beyond them
+check(close(grid.getElevation(deg(47.5), deg(20)).get<m>(), 60), "the value at a sample of the last column is the sample");
+check(close(grid.getElevation(deg(47), deg(19.5)).get<m>(), 80), "the value at a sample of the last row is the sample");
+check(close(grid.getElevation(deg(48), deg(20)).get<m>(), 30), "the value at the north-east corner is the sample");
+
+// coverage: the borders belong to the grid
+check(grid.covers(deg(48), deg(19)), "the north-west corner is covered");
+check(grid.covers(deg(47), deg(20)), "the south-east corner is covered");
+check(grid.covers(deg(47.3), deg(19.7)), "an inner point is covered");
+check(!grid.covers(deg(48.0001), deg(19.5)), "a point north of the grid is not covered");
+check(!grid.covers(deg(46.9999), deg(19.5)), "a point south of the grid is not covered");
+check(!grid.covers(deg(47.5), deg(18.9999)), "a point west of the grid is not covered");
+check(!grid.covers(deg(47.5), deg(20.0001)), "a point east of the grid is not covered");
+check(throws(grid, 48.0001, 19.5, "does not cover"), "a lookup outside the grid is an error");
+
+// a point that a rounding error puts just outside a border is on the border
+check(grid.covers(deg(48 + 1e-12), deg(19.5)) && grid.covers(deg(47.5), deg(20 + 1e-12)), "a point within rounding error of a border is covered");
+check(close(grid.getElevation(deg(48 + 1e-12), deg(19.5)).get<m>(), 20), "and its value is the value on the border, at the north");
+check(close(grid.getElevation(deg(47.5), deg(20 + 1e-12)).get<m>(), 60), "and at the east");
+check(close(grid.getElevation(deg(47.5), deg(19 - 1e-12)).get<m>(), 40), "and at the west");
+
+// a missing sample is an error only where the interpolation needs it
+check(throws(grid, 47, 20, "missing sample"), "a lookup at a missing sample is an error");
+check(throws(grid, 47.25, 19.75, "missing sample"), "a lookup inside a cell with a missing sample is an error");
+check(close(grid.getElevation(deg(47.5), deg(19.75)).get<m>(), 55), "a lookup on an edge that does not touch the missing sample works");
+check(close(grid.getElevation(deg(47.25), deg(19.5)).get<m>(), 65), "a lookup on the other edge that does not touch the missing sample works");
+
+// the description of the grid
+check(close(grid.getSouthLatitude().get<deg>(), 47) && close(grid.getEastLongitude().get<deg>(), 20), "the south and east borders follow from the steps");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

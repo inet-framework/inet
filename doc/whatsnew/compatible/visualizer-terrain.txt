@@ -1,0 +1,9 @@
+A canvas visualizer draws the terrain under the network
+
+The new TerrainCanvasVisualizer draws the ground of the physical environment on the 2D canvas: an image of the terrain in colors by elevation, shaded by the slope, contour lines with their elevations, the outline of the area where the ground has data, and a scale of the colors. It samples the ground once at initialization through the IGround interface, so it works with every ground model, and leaves the image transparent where the ground has no data. Parameters set the area to draw and the resolution of the image.
+
+IntegratedCanvasVisualizer has a terrainVisualizer submodule for it, which is not created by default, and IntegratedMultiCanvasVisualizer a numTerrainVisualizers parameter, which is 0 by default:
+
+  *.visualizer.terrainVisualizer.typename = "TerrainCanvasVisualizer"
+
+The terrain example in examples/wireless/terrain uses it.

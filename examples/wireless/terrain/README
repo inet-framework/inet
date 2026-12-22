@@ -1,0 +1,93 @@
+Radio propagation over a real-world terrain
+
+Three stationary radios stand in the Buda hills, west of Budapest: "west" in
+the valley of Budakeszi, "east" in the valley of Zugliget, and "hilltop" on a
+20 m tower on the top of Janos-hegy (517 m), which lies between the two.
+The radios work at 169 MHz with 500 mW. The west host pings the east host,
+5.1 km away behind the hill, and the hilltop host, 2.6 km away in clear view.
+
+The ground of the physical environment is an ElevationMapGround, which reads
+the terrain from the file budahills.asc. Each configuration selects another
+path loss model for the radio medium, so the configurations differ only in
+how the hill affects the signals.
+
+Results
+
+The two links to the hilltop are clear of the terrain, so every model gives
+them the free space loss. The link across the hill differs. The power that
+east receives from west, and the result of the ping:
+
+  Configuration     Path loss model              Terrain loss  Power       Ping
+  FreeSpace         FreeSpacePathLoss            none          -64.2 dBm   works
+  LineOfSight       TerrainLineOfSightPathLoss   total         no signal   fails
+  SingleKnifeEdge   SingleKnifeEdgePathLoss      31.7 dB       -95.9 dBm   works
+  EpsteinPeterson   EpsteinPetersonPathLoss      38.4 dB       -102.6 dBm  works
+  Bullington        BullingtonPathLoss           42.1 dB       -106.3 dBm  fails
+  Deygout           DeygoutPathLoss              45.4 dB       -109.6 dBm  fails
+
+The sensitivity of the receivers is -105 dBm, so the choice of the model
+decides whether the two valleys can talk to each other. The models are
+approximations of different kinds and none of them is validated against
+measurements at this place: the example shows how to use them, not which one
+is right.
+
+In Qtenv, a terrain visualizer draws the terrain under the hosts: colors by
+elevation from green to white, shading by the slope, and contour lines every
+50 m. The scene is drawn at 0.07 canvas units per meter (the viewScale
+parameter of the scene visualizer), so that the 9 km x 10 km map fits the
+window; zoom in to see the details.
+
+To see the powers, run a configuration in Cmdenv with the log on, and look for
+the "Reception started" lines:
+
+  $ inet -u Cmdenv -c Bullington --cmdenv-express-mode=false | grep "Reception started"
+
+Placing the hosts
+
+The hosts are placed by latitude, longitude and altitude. The altitude is
+above the reference surface of the terrain data (roughly: above sea level),
+and nothing puts a host on the ground. The ini file therefore gives each
+altitude as the terrain elevation at the position of the host plus the height
+of the mast. A path loss model that uses the terrain reports an error when an
+antenna is under the ground.
+
+The scene is a flat map that touches the Earth at the north-west corner of
+the terrain data, and the Earth curves away below it. The z coordinate that
+the simulation shows for a host is therefore a few meters less than its
+altitude.
+
+The terrain data
+
+budahills.asc is an ESRI ASCII grid of 145 x 109 elevation samples, 3 arc
+seconds apart (about 63 m east-west and 93 m north-south). It covers
+longitude 18.88 to 19.00 degrees east and latitude 47.47 to 47.56 degrees
+north, about 9 km x 10 km. The elevations go from 141 m to 533 m.
+
+The data comes from the Shuttle Radar Topography Mission (SRTM) of NASA: tile
+N47E018 of the 3 arc-second data. The USGS, which distributes SRTM data,
+states "Sources/Usage: Public Domain." for it:
+
+  https://www.usgs.gov/centers/eros/science/usgs-eros-archive-digital-elevation-shuttle-radar-topography-mission-srtm-1
+
+The tile was downloaded from a third-party mirror, because the distributions
+of NASA and the USGS need a login:
+
+  https://srtm.kurviger.de/SRTM3/Eurasia/N47E018.hgt.zip
+
+Its layout and dates are those of version 2.1 of the 3 arc-second data, but
+the mirror does not state its source, and the tile was not compared with a
+copy from NASA or the USGS. The SHA-256 checksum of N47E018.hgt is
+8f4e93e43d0fe9edf71fe0e79246c4f8cad87ce6a5e8621129519b9a0c381f51.
+
+The file is the part of the tile from column 1056 to column 1200 and from row
+528 to row 636 (counted from the north-west corner, starting with 0), written
+as text without any change of the values.
+
+ElevationMapGround reads SRTM tiles directly too. The configurations give the
+same powers with the whole tile in place of the cropped file:
+
+  *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]
+
+Tiles of any other place can be downloaded from the public distributions of
+the SRTM data, and tools such as GDAL convert other elevation formats to an
+ESRI ASCII grid.

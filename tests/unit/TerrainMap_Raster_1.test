@@ -1,0 +1,100 @@
+%description:
+Tests the layout of a raster by createTerrainRaster() and the sampling of a ground by
+sampleTerrainRaster().
+
+The test ground is the plane z = 100 m + 0.1 * x + 0.2 * y, with no data within 100 m of the
+origin of the scene. The area from (0, 0) to (1000 m, 500 m) with samples 100 m apart gives
+10 columns and 5 rows, with the samples at the centers of the cells. The first sample, at (50 m, 50 m), is in the hole, so it is NaN; the next one,
+at (150 m, 50 m), is at 125 m. Without a coordinate system, the elevation is the scene z.
+
+The area from (0, 0) to (1000 m, 330 m) gives 3 rows, which are 110 m apart so that they
+fill the area.
+
+An empty area is an error, and so is a distance of samples that is not positive.
+
+%includes:
+#include <cmath>
+#include "inet/visualizer/util/TerrainMap.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::visualizer;
+using namespace inet::physicalenvironment;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b) <= tolerance; }
+
+class TestGround : public IGround
+{
+  protected:
+    std::vector<Polygon> coverage;
+
+  public:
+    virtual Coord computeGroundProjection(const Coord& position) const override
+    {
+        if (position.x * position.x + position.y * position.y < 100 * 100)
+            return Coord::NIL;
+        return Coord(position.x, position.y, 100 + 0.1 * position.x + 0.2 * position.y);
+    }
+    virtual Coord computeGroundNormal(const Coord& position) const override { return Coord(0, 0, 1); }
+    virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const override { throw cRuntimeError("not used"); }
+    virtual const std::vector<Polygon>& getCoverage() const override { return coverage; }
+};
+
+%activity:
+
+TestGround ground;
+TerrainRaster raster = createTerrainRaster(Coord(0, 0, 0), Coord(1000, 500, 0), 100);
+check(raster.numColumns == 10 && raster.numRows == 5, "10 columns and 5 rows");
+check(raster.elevations.empty(), "no samples before the sampling");
+check(raster.getAreaMax() == Coord(1000, 500, 0), "the cells fill the area");
+sampleTerrainRaster(raster, &ground, nullptr);
+check(close(raster.stepX, 100) && close(raster.stepY, 100), "cells of 100 m");
+check(close(raster.getX(0), 50) && close(raster.getY(0), 50) && close(raster.getX(9), 950) && close(raster.getY(4), 450), "samples at the centers of the cells");
+check(raster.elevations.size() == 50 && raster.sceneZs.size() == 50, "one value for each sample");
+check(std::isnan(raster.getElevation(0, 0)) && std::isnan(raster.getSceneZ(0, 0)), "the sample in the hole is NaN");
+check(close(raster.getElevation(1, 0), 125), "the sample at (150, 50) is at 125 m");
+check(close(raster.getElevation(9, 4), 100 + 95 + 90), "the sample at (950, 450) is at 285 m");
+check(close(raster.getSceneZ(9, 4), raster.getElevation(9, 4)), "without a coordinate system the elevation is the scene z");
+
+TerrainRaster raster2 = createTerrainRaster(Coord(0, 0, 0), Coord(1000, 330, 0), 100);
+check(raster2.numColumns == 10 && raster2.numRows == 3, "10 columns and 3 rows");
+check(close(raster2.stepY, 110), "rows 110 m apart");
+
+bool thrown = false;
+try {
+    createTerrainRaster(Coord(0, 0, 0), Coord(1000, 0, 0), 100);
+}
+catch (cRuntimeError& e) {
+    thrown = true;
+}
+check(thrown, "an empty area is an error");
+
+thrown = false;
+try {
+    createTerrainRaster(Coord(0, 0, 0), Coord(1000, 500, 0), 0);
+}
+catch (cRuntimeError& e) {
+    thrown = true;
+}
+check(thrown, "a distance of 0 is an error");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

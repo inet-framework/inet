@@ -1,0 +1,78 @@
+%description:
+
+VehicleMobility puts a vehicle on the ground of a ground model. Here the ground is an
+ElevationMapGround whose only file covers x = 0 m to 1113.2 m, and the first waypoint of the
+vehicle, where it starts, is at x = 5000 m, where the ground has no data. The vehicle must
+not start at a NaN position: the simulation stops during initialization with an error that
+names the position.
+
+%file: test.ned
+
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.mobility.single.VehicleMobility;
+
+module Vehicle
+{
+    parameters:
+        @networkNode;
+    submodules:
+        mobility: VehicleMobility;
+}
+
+network Test
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        vehicle: Vehicle;
+}
+
+%file: terrain.asc
+ncols 11
+nrows 11
+xllcenter 0
+yllcenter -0.005
+cellsize 0.001
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+
+%file: waypoints.txt
+5000,0,0
+6000,0,0
+%inifile: omnetpp.ini
+
+[General]
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["terrain.asc"]
+
+*.vehicle.mobility.waypointFile = "waypoints.txt"
+*.vehicle.mobility.waypointProximity = 5m
+*.vehicle.mobility.speed = 10mps
+*.vehicle.mobility.groundModule = "physicalEnvironment.ground"
+*.vehicle.mobility.initFromDisplayString = false
+
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "<!>" test.err > filtered.err || true
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: filtered.err
+The ground has no data under the vehicle at \(5000, 0, 0\) m.*during network initialization

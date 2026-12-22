@@ -1,0 +1,97 @@
+%description:
+
+TwoRayGroundReflection takes the height of each antenna above the ground from the ground
+model. Here the ground is an ElevationMapGround whose only file covers x = 0 m to 1113.2 m,
+and host2 is at x = 5000 m, where the ground has no data. When host1 pings host2, the path
+loss of the reception at host2 needs the height of its antenna, which is unknown. The model
+must not compute a loss from a NaN height: the simulation stops with an error that names the
+position of the antenna.
+
+%file: test.ned
+
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%file: terrain.asc
+ncols 11
+nrows 11
+xllcenter 0
+yllcenter -0.005
+cellsize 0.001
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+100 100 100 100 100 100 100 100 100 100 100
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["terrain.asc"]
+
+*.radioMedium.pathLoss.typename = "TwoRayGroundReflection"
+
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 110m
+*.host1.mobility.initialX = 500m
+*.host2.mobility.initialX = 5000m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "<!>" test.err > filtered.err || true
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: filtered.err
+The ground has no data under the antenna at \(5000, 0, 110\) m, so the antenna height above the ground is unknown
