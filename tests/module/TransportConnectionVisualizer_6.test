@@ -1,0 +1,130 @@
+%description:
+
+A change of destinationNodeFilter and destinationPortFilter during the simulation changes
+which Transmission Control Protocol (TCP) connections the transport connection visualizer
+displays. A ScenarioManager sets the two filters to server1 and 1000 at t=0.5s. At t=1s the
+client opens three connections: to port 1000 and port 2000 of server1, and to port 1000 of
+server2. Only the first one matches both filters. The fake graphical user interface (GUI) of
+Cmdenv enables the visualizer, which puts an icon at both end nodes of a displayed
+connection, so the checker counts 2 icons at t=1.5s. It would count 4 if one of the two
+filters had no effect.
+
+%file: test.ned
+
+import inet.common.scenario.ScenarioManager;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+import inet.visualizer.canvas.integrated.IntegratedCanvasVisualizer;
+
+simple IconCounter
+{
+    @class(::inet::IconCounter);
+}
+
+network Test
+{
+    submodules:
+        visualizer: IntegratedCanvasVisualizer;
+        configurator: Ipv4NetworkConfigurator;
+        counter: IconCounter;
+        scenarioManager: ScenarioManager;
+        client: StandardHost;
+        server1: StandardHost;
+        server2: StandardHost;
+    connections:
+        client.ethg++ <--> Eth100M <--> server1.ethg++;
+        client.ethg++ <--> Eth100M <--> server2.ethg++;
+}
+
+%file: IconCounter.cc
+
+#include <omnetpp.h>
+
+using namespace omnetpp;
+
+namespace inet {
+
+class IconCounter : public cSimpleModule
+{
+  protected:
+    virtual void initialize() override
+    {
+        scheduleAt(1.5, new cMessage("count"));
+    }
+    virtual int countIcons(cFigure *figure)
+    {
+        int count = !strcmp(figure->getName(), "transportConnection") ? 1 : 0;
+        for (int i = 0; i < figure->getNumFigures(); i++)
+            count += countIcons(figure->getFigure(i));
+        return count;
+    }
+    virtual int countConnections(cModule *tcp)
+    {
+        int count = 0;
+        for (cModule::SubmoduleIterator it(tcp); !it.end(); ++it)
+            if (!strcmp((*it)->getModuleType()->getName(), "TcpConnection"))
+                count++;
+        return count;
+    }
+    virtual void handleMessage(cMessage *message) override
+    {
+        delete message;
+        EV_INFO << "client connections at t=" << simTime() << ": " << countConnections(getModuleByPath("^.client.tcp")) << endl;
+        EV_INFO << "transport connection icons at t=" << simTime() << ": " << countIcons(getSystemModule()->getCanvas()->getRootFigure()) << endl;
+    }
+};
+
+Define_Module(IconCounter);
+
+} // namespace inet
+
+%file: scenario.xml
+
+<scenario>
+    <at t="0.5">
+        <set-param module="visualizer.transportConnectionVisualizer" par="destinationNodeFilter" value="server1"/>
+        <set-param module="visualizer.transportConnectionVisualizer" par="destinationPortFilter" value="1000"/>
+    </at>
+</scenario>
+
+%inifile: omnetpp.ini
+
+[General]
+network = Test
+sim-time-limit = 2s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-fake-gui = true
+*.counter.cmdenv-log-level = info
+**.cmdenv-log-level = off
+
+*.visualizer.transportConnectionVisualizer.displayTransportConnections = true
+
+*.scenarioManager.script = xmldoc("scenario.xml")
+
+*.client.numApps = 3
+*.client.app[*].typename = "TcpSessionApp"
+*.client.app[0..1].connectAddress = "server1"
+*.client.app[2].connectAddress = "server2"
+*.client.app[0].connectPort = 1000
+*.client.app[1].connectPort = 2000
+*.client.app[2].connectPort = 1000
+*.client.app[*].tOpen = 1s
+*.client.app[*].tSend = 1s
+*.client.app[*].sendBytes = 1000B
+*.client.app[*].tClose = 10s
+
+*.server*.numApps = 2
+*.server*.app[*].typename = "TcpSinkApp"
+*.server*.app[0].localPort = 1000
+*.server*.app[1].localPort = 2000
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%contains: test.out
+client connections at t=1.5: 3
+transport connection icons at t=1.5: 2
+%#--------------------------------------------------------------------------------------------------------------

@@ -1,0 +1,3 @@
+The transport connection visualizer applies run-time changes of its destination filters
+
+A change of the destinationNodeFilter or destinationPortFilter parameter of TransportConnectionVisualizer during the simulation, for example in Qtenv, now selects the connections that open after the change by their destination. Before, it replaced the source filter of the same kind, so the visualizer displayed the wrong connections. Filters set in the ini file were not affected.
