@@ -190,13 +190,18 @@ def analyze(symbols, undeclared, headers):
     return findings
 
 
+def cannot_run(message):
+    print("check-exports: " + message, file=sys.stderr)
+    sys.exit(2)
+
+
 def build_setup(mode):
     """The compiler, its flags and the source files, as the makefile of src has them."""
     result = subprocess.run(["make", "-C", "src", "-n", "MODE=" + mode], capture_output=True, text=True)
     lines = result.stdout.split("\n")
     command = next((lines[i + 1] for i, line in enumerate(lines) if "COMPILING with:" in line), None)
     if command is None:
-        sys.exit("check-exports: 'make -C src -n' gives no compiler command; run 'make makefiles' first\n" + result.stderr)
+        cannot_run("'make -C src -n' gives no compiler command; run 'make makefiles' first\n" + result.stderr)
     words, skip = [], False
     for word in shlex.split(command):
         if skip:
@@ -218,7 +223,8 @@ def precompile(words, folder):
     header = os.path.join(folder, "common.h")
     with open(header, "w") as f:
         f.write('#include "inet/common/INETDefs.h"\n#include "inet/common/packet/Packet.h"\n')
-    subprocess.run(words + ["-x", "c++-header", header, "-o", header + ".pch"], cwd="src", check=True)
+    if subprocess.run(words + ["-x", "c++-header", header, "-o", header + ".pch"], cwd="src").returncode:
+        cannot_run("the common headers do not compile")
     return words + ["-include-pch", header + ".pch"]
 
 
@@ -242,8 +248,10 @@ def main():
     args = parser.parse_args()
 
     words, units = build_setup(args.mode)
+    if subprocess.run(["make", "src/inet/features.h"], stdout=subprocess.DEVNULL).returncode:
+        cannot_run("src/inet/features.h does not build")
     if subprocess.run(["make", "-C", "src", "MODE=" + args.mode, "msgheaders"], stdout=subprocess.DEVNULL).returncode:
-        sys.exit("check-exports: the message headers do not build")
+        cannot_run("the message headers do not build")
 
     hidden, undeclared, failed = [], {}, []
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
