@@ -1,0 +1,22 @@
+Renaming a Module Parameter: Ipv4NetworkLayer.forwarding becomes unicastForwarding.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+index e92ed30183..523a5590f2 100644
+--- a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
++++ b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+@@ -23,12 +23,12 @@ import inet.networklayer.ipsec.IPsec;
+ module Ipv4NetworkLayer extends Module like INetworkLayer
+ {
+     parameters:
+-        bool forwarding = default(false);
++        bool unicastForwarding = default(false);
+         bool multicastForwarding = default(false);
+         bool hasIpsec = default(false);
+         string interfaceTableModule;
+         displayStringTextFormat = default("%i");
+-        *.forwarding = this.forwarding;
++        *.forwarding = this.unicastForwarding;
+         *.multicastForwarding = this.multicastForwarding;
+         *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+         *.routingTableModule = default(absPath(".routingTable"));

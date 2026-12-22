@@ -32,20 +32,27 @@ The following is a simplistic example for module parameter renaming causing a re
 
 In :ned:`Ipv4NetworkLayer`, we rename the ``forwarding`` parameter to ``unicastForwarding`` to make it similar to ``multicastForwading``:
 
-.. literalinclude:: ../sources/Ipv4NetworkLayer.ned.forwarding.modified
-   :diff: ../sources/Ipv4NetworkLayer.ned.orig
+.. literalinclude:: ../sources/forwarding-rename.patch
+   :language: diff
+   :start-at: --- a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
 
 The :ned:`Ipv4NetworkLayer` module sets the ``forwarding`` parameters in its :ned:`Ipv4` submodule to the value of ``unicastForwarding``.
 Now, the ``forwarding = true`` key in :ned:`Router` doesn't take effect in the router's submodules,
 and the router doesn't forward packets. This change causes the fingerprint tests/``tplx`` fingerprint tests to fail:
 
-.. code-block:: bash
-
-  $ opp_run_fingerprint_tests -w tutorials/fingerprint --ingredients tplx -c '^Ethernet$'
-
 .. code-block:: fp
 
-  tutorials/fingerprint -c Ethernet for 0.2s FAIL (unexpected) (Fingerprint mismatch) calculated XXXX-XXXX/tplx (correct b7af-fca4/tplx)
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Ethernet$'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s
+      FAIL (unexpected) (Fingerprint mismatch) in 1.121
+      calculated XXXX-XXXX/tplx (correct XXXX-XXXX/tplx)
+  [3/3] ◉ Tested fingerprint test (1 concurrent):
+      FAIL (unexpected) (Fingerprint mismatch) in 1.121
+      calculated XXXX-XXXX/tplx (correct XXXX-XXXX/tplx)
+    tutorials/fingerprint -c Ethernet for 0.2s
+        FAIL (unexpected) (Fingerprint mismatch) in 1.121
+        calculated XXXX-XXXX/tplx (correct XXXX-XXXX/tplx)
 
 To correct the model, the renaming needs to be followed everywhere. When we change the deep parameter assignment of the ``forwarding`` parameter in :ned:`NetworkLayerNodeBase` to ``unicastForwarding``, the fingerprint test passes:
 
@@ -53,43 +60,63 @@ To correct the model, the renaming needs to be followed everywhere. When we chan
 
 .. **TODO**
 
-.. literalinclude:: ../sources/NetworkLayerNodeBase.ned.forwarding
-   :diff: ../sources/NetworkLayerNodeBase.ned.orig
-
-.. code-block:: bash
-
-  $ opp_run_fingerprint_tests -w tutorials/fingerprint --ingredients tplx -c '^Ethernet$'
+.. literalinclude:: ../sources/forwarding-rename-followed.patch
+   :language: diff
+   :start-at: --- a/src/inet/node/base/NetworkLayerNodeBase.ned
 
 .. code-block:: fp
 
-  tutorials/fingerprint -c Ethernet for 0.2s PASS
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Ethernet$'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s
+      PASS in 4.45
+  [3/3] ◉ Tested fingerprint test (1 concurrent): PASS in 4.45
 
 This time we don't have to accept the fingerprint changes, because they didn't change.
 
 .. note:: Before trying the following example, reset the model changes of the previous example.
 
-Renaming module parameters can also lead to ERROR in the fingerprint tests. For example, we rename the ``queue`` submodule to ``txQueue`` in `EtherMacFullDuplex.ned`:
+Renaming module parameters can also lead to ERROR in the fingerprint tests. For example, we rename the ``queue`` submodule to ``txQueue`` in :ned:`EthernetInterface`:
 
-.. literalinclude:: ../sources/EtherMacFullDuplex.ned.mod
-   :diff: ../sources/EtherMacFullDuplex.ned.orig
+.. literalinclude:: ../sources/ethernet-queue-rename.patch
+   :language: diff
+   :start-at: --- a/src/inet/linklayer/ethernet/basic/EthernetInterface.ned
 
 When run the ``tplx`` fingerprint tests, they result in ERROR:
 
-.. code-block:: bash
-
-  $ opp_run_fingerprint_tests -w tutorials/fingerprint --ingredients tplx -c '^Ethernet$'
-
 .. code-block:: fp
 
-  tutorials/fingerprint -c Ethernet for 0.2s ERROR
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Ethernet$'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s
+      ERROR (unexpected) (Calculated fingerprint not found)
+      No submodule 'queue' to be connected, at
+      src/inet/linklayer/ethernet/basic/EthernetInterface.ned:61
+      -- in module (inet::NetworkInterface)
+      RegressionTestingTutorialWired.router1.eth[0] (id=46), during network setup,
+      <No error message> in 0.923
+  [3/3] ◉ Tested fingerprint test (1 concurrent):
+      ERROR (unexpected) (Calculated fingerprint not found)
+      No submodule 'queue' to be connected, at
+      src/inet/linklayer/ethernet/basic/EthernetInterface.ned:61
+      -- in module (inet::NetworkInterface)
+      RegressionTestingTutorialWired.router1.eth[0] (id=46), during network setup,
+      <No error message> in 0.923
+    tutorials/fingerprint -c Ethernet for 0.2s
+        ERROR (unexpected) (Calculated fingerprint not found)
+        No submodule 'queue' to be connected, at
+        src/inet/linklayer/ethernet/basic/EthernetInterface.ned:61
+        -- in module (inet::NetworkInterface)
+        RegressionTestingTutorialWired.router1.eth[0] (id=46), during network
+        setup, <No error message> in 0.923
 
-This error message was omitted from the above output for simplicity:
+The connections of :ned:`EthernetInterface` still refer to the ``queue`` submodule, so the network cannot be set up. The ERROR line contains the error message of the simulation:
 
 .. code-block:: text
 
-  Error: check_and_cast(): Cannot cast nullptr to type 'inet::queueing::IPacketQueue *'
-  -- in module (inet::EtherMacFullDuplex) RegressionTestingTutorialWired.router1.eth[0].mac (id=58),
-  during network initialization
+  Error: No submodule 'queue' to be connected, at src/inet/linklayer/ethernet/basic/EthernetInterface.ned:61
+  -- in module (inet::NetworkInterface) RegressionTestingTutorialWired.router1.eth[0] (id=46),
+  during network setup
 
 .. **TODO** network name!
 

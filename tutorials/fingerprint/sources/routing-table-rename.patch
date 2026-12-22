@@ -1,0 +1,16 @@
+Renaming a Submodule: Ipv4NetworkLayer.routingTable becomes ipv4RoutingTable.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+index e92ed30183..b2a6d927ba 100644
+--- a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
++++ b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+@@ -48,7 +48,7 @@ module Ipv4NetworkLayer extends Module like INetworkLayer
+             parameters:
+                 @display("p=100,100;is=s");
+         }
+-        routingTable: Ipv4RoutingTable {
++        ipv4RoutingTable: Ipv4RoutingTable {
+             parameters:
+                 @display("p=100,200;is=s");
+         }

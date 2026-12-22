@@ -1,0 +1,16 @@
+Removing Events: RadioMedium no longer schedules removeNonInterferingTransmissionsTimer, so its events disappear.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc b/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
+index 0bc416edf7..81b4cf85ed 100644
+--- a/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
++++ b/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
+@@ -548,8 +548,6 @@ void RadioMedium::addTransmission(const IRadio *transmitterRadio, const ITransmi
+     communicationCache->setCachedInterferenceEndTime(transmission, maxArrivalEndTime + mediumLimitCache->getMaxTransmissionDuration());
+     if (purgeOnTransmission)
+         removeNonInterferingTransmissions();
+-    else if (!removeNonInterferingTransmissionsTimer->isScheduled())
+-        scheduleAt(communicationCache->getCachedInterferenceEndTime(transmission), removeNonInterferingTransmissionsTimer);
+     emit(signalAddedSignal, check_and_cast<const cObject *>(transmission));
+ }
+ 

@@ -1,0 +1,37 @@
+Adding New Events: Udp schedules a self-message of kind 42 for each received packet.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/transportlayer/udp/Udp.cc b/src/inet/transportlayer/udp/Udp.cc
+index 8ddd976e64..05cc912e3b 100644
+--- a/src/inet/transportlayer/udp/Udp.cc
++++ b/src/inet/transportlayer/udp/Udp.cc
+@@ -110,8 +110,16 @@ void Udp::initialize(int stage)
+     }
+ }
+ 
++void Udp::handleSelfMessage(cMessage *message)
++{
++    if (message->getKind() == 42) {
++        delete message;
++    }
++}
++
+ void Udp::handleLowerPacket(Packet *packet)
+ {
++    scheduleAt(simTime() + 1E-6, new cMessage(nullptr, 42));
+     // received from IP layer
+     ASSERT(packet->getControlInfo() == nullptr);
+     auto protocol = packet->getTag<PacketProtocolTag>()->getProtocol();
+diff --git a/src/inet/transportlayer/udp/Udp.h b/src/inet/transportlayer/udp/Udp.h
+index fbe0b82e48..3597327601 100644
+--- a/src/inet/transportlayer/udp/Udp.h
++++ b/src/inet/transportlayer/udp/Udp.h
+@@ -171,6 +171,8 @@ class INET_API Udp : public TransportProtocolBase
+     virtual void processUDPPacket(Packet *udpPacket);
+ 
+     // process packets from application
++    virtual void handleSelfMessage(cMessage *message) override;
++
+     virtual void handleUpperPacket(Packet *appData) override;
+ 
+     // process packets from network layer

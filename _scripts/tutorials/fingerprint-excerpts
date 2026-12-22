@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Maintain the example code and the terminal excerpts of the fingerprint tutorial.
+
+The tutorial (tutorials/fingerprint) shows changes to INET as patches in
+tutorials/fingerprint/sources/*.patch, and the output of opp_run_fingerprint_tests and
+opp_update_fingerprint_test_results in its ``.. code-block:: fp`` blocks. Both depend on the
+current INET source, so they are checked and regenerated with this script.
+
+  fingerprint-excerpts check
+      For each patch: does it still apply, and did the files it changes change since the commit
+      on its "Reviewed-with:" line? Such a patch is marked REVIEW: read the commits, make sure the
+      example still makes sense, then run mark-reviewed. Exit code 1 if anything needs attention.
+
+  fingerprint-excerpts mark-reviewed PATCH...
+      Recreate each patch against the current source (fresh context lines) and set its
+      "Reviewed-with:" line to HEAD.
+
+  fingerprint-excerpts regenerate [PAGE...]
+      Run the command of every fp block (of the named pages, e.g. packet) with the patches the
+      block's step needs, and write the real output into the block. Hash values become XXXX-XXXX,
+      because they change with almost every INET change. Builds INET (debug) when a patch changes
+      C++ code. Afterwards src/ and tests/fingerprint/store.json are restored and INET is rebuilt.
+
+Run from anywhere inside the INET checkout, after sourcing the setenv of OMNeT++ and of INET,
+with the opp_repl commands on the PATH. src/ and the store must have no uncommitted changes.
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import textwrap
+
+ROOT = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
+                      check=True, cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+TUTORIAL = os.path.join(ROOT, 'tutorials', 'fingerprint')
+DOC = os.path.join(TUTORIAL, 'doc')
+SOURCES = os.path.join(TUTORIAL, 'sources')
+STORE = 'tests/fingerprint/store.json'
+
+# The pages in reading order, and the patches applied for each fp block (numbered from 1).
+# A block that is not listed runs on the unchanged source.
+PAGES = ['first', 'refactoring', 'renaming_submodule', 'renaming_module_parameter', 'packet',
+         'changing_timer', 'newevents_filtering', 'newevents_nid', 'removingevents', 'accepting']
+PATCHES = {
+    ('refactoring', 1): ['udp-extract-function'],
+    ('renaming_submodule', 3): ['eth-rename'],
+    ('renaming_submodule', 4): ['routing-table-rename'],
+    ('renaming_module_parameter', 1): ['forwarding-rename'],
+    ('renaming_module_parameter', 2): ['forwarding-rename-followed'],
+    ('renaming_module_parameter', 3): ['ethernet-queue-rename'],
+    ('packet', 2): ['udp-header-length'],
+    ('changing_timer', 2): ['timer'],
+    ('newevents_filtering', 2): ['udp-self-message'],
+    ('newevents_filtering', 3): ['udp-self-message'],
+    ('newevents_nid', 2): ['udp-self-message'],
+    ('removingevents', 2): ['timer-removal'],
+    ('accepting', 1): ['udp-header-length'],
+    ('accepting', 2): ['udp-header-length'],
+    ('accepting', 3): ['udp-header-length'],
+}
+# Blocks that the page runs after restoring the store with git checkout.
+RESTORE_STORE = {('newevents_filtering', 3)}
+# Blocks whose long lines are wrapped by hand, at phrase boundaries.
+WRAP = {('renaming_submodule', 4), ('renaming_module_parameter', 1), ('renaming_module_parameter', 2),
+        ('renaming_module_parameter', 3)}
+WIDTH = 84  # characters that fit in the terminal box at a 1440 px wide window
+
+HASH = re.compile(r'\b[0-9a-f]{4}-[0-9a-f]{4}\b')
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+OUTPUT_LINE = re.compile(r'^(\[\d+/\d+\] |  \S)')
+
+
+def git(*args, check=True):
+    return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=check)
+
+
+def patch_path(name):
+    return os.path.join(SOURCES, name + '.patch')
+
+
+def patch_files(name):
+    return re.findall(r'^diff --git a/(\S+) ', open(patch_path(name)).read(), re.M)
+
+
+def patch_reviewed(name):
+    m = re.search(r'^Reviewed-with: (\S+)$', open(patch_path(name)).read(), re.M)
+    return m.group(1) if m else None
+
+
+def needs_build(names):
+    return any(not f.endswith('.ned') for n in names for f in patch_files(n))
+
+
+def all_patches():
+    return sorted(f[:-6] for f in os.listdir(SOURCES) if f.endswith('.patch'))
+
+
+# ---- check / mark-reviewed
+
+def check(_args):
+    problems = 0
+    for name in all_patches():
+        files = patch_files(name)
+        if git('apply', '--check', patch_path(name), check=False).returncode:
+            print(f'BROKEN  {name}.patch does not apply to the current source; recreate it by hand, then mark-reviewed')
+            problems += 1
+            continue
+        base = patch_reviewed(name)
+        if not base:
+            print(f'REVIEW  {name}.patch has no Reviewed-with: line')
+            problems += 1
+            continue
+        log = git('log', '--format=  %h %ad %an: %s', '--date=short', f'{base}..HEAD', '--', *files).stdout
+        if log:
+            print(f'REVIEW  {name}.patch: {", ".join(files)} changed since {base}:\n{log.rstrip()}')
+            problems += 1
+        else:
+            print(f'OK      {name}.patch (reviewed with {base})')
+    used = {p for ps in PATCHES.values() for p in ps}
+    for name in all_patches():
+        if name not in used:
+            print(f'UNUSED  {name}.patch is not used by any fp block')
+    return 1 if problems else 0
+
+
+def mark_reviewed(args):
+    require_clean()
+    head = git('rev-parse', '--short=10', 'HEAD').stdout.strip()
+    for name in args.patches:
+        name = os.path.basename(name).removesuffix('.patch')
+        text = open(patch_path(name)).read()
+        about = text.split('\n', 1)[0]
+        files = patch_files(name)
+        git('apply', patch_path(name))
+        try:
+            diff = git('diff', '--', *files).stdout
+        finally:
+            git('checkout', '--', *files)
+        open(patch_path(name), 'w').write(f'{about}\nReviewed-with: {head}\n\n{diff}')
+        print(f'{name}.patch: recreated, reviewed with {head}')
+    return 0
+
+
+# ---- regenerate
+
+def require_clean():
+    if git('status', '--porcelain', '--', 'src', STORE).stdout.strip():
+        sys.exit('src/ or the fingerprint store has uncommitted changes; commit or restore them first')
+
+
+def build():
+    print('  building INET (debug)', flush=True)
+    r = subprocess.run(['make', 'MODE=debug', f'-j{os.cpu_count()}'], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('build failed:\n' + r.stdout[-3000:] + r.stderr[-3000:])
+
+
+class Source:
+    """The set of patches currently applied to src/."""
+
+    def __init__(self):
+        self.applied = []
+
+    def use(self, names):
+        if names == self.applied:
+            return
+        rebuild = needs_build(self.applied) or needs_build(names)
+        self.reset(rebuild=False)
+        for n in names:
+            git('apply', patch_path(n))
+        self.applied = list(names)
+        if rebuild:
+            build()
+
+    def reset(self, rebuild=True):
+        if self.applied:
+            files = [f for n in self.applied for f in patch_files(n)]
+            git('checkout', '--', *files)
+            if rebuild and needs_build(self.applied):
+                build()
+        self.applied = []
+
+
+def fp_blocks(lines):
+    """(first line index of the block body, index after the body) of each fp block."""
+    blocks, i = [], 0
+    while i < len(lines):
+        if lines[i].strip() == '.. code-block:: fp':
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith(':')):
+                j += 1
+            k = j
+            while k < len(lines) and (lines[k].startswith('  ') or not lines[k].strip()):
+                k += 1
+            while k > j and not lines[k - 1].strip():
+                k -= 1
+            blocks.append((j, k))
+            i = k
+        else:
+            i += 1
+    return blocks
+
+
+def run(command):
+    words = command.split(' ', 1)
+    command = words[0] + ' --no-build' + (' ' + words[1] if len(words) > 1 else '')
+    r = subprocess.run(['bash', '-c', command], cwd=TUTORIAL, capture_output=True, text=True)
+    out = []
+    for line in ANSI.sub('', r.stdout + r.stderr).splitlines():
+        line = line.rstrip()
+        if OUTPUT_LINE.match(line):
+            out.append(HASH.sub('XXXX-XXXX', line.replace(ROOT + '/', '')))  # paths as the reader sees them
+        elif line.strip():
+            print(f'    left out: {line[:150]}')
+    if not out:
+        sys.exit(f'no output from: {command}\n{r.stdout}{r.stderr}')
+    return out
+
+
+# Phrase boundaries of a result: the line breaks before (or after) these.
+BREAKS = [r' (?=(?:PASS|FAIL|ERROR|UPDATE|INSERT|KEEP)\b)', r'(?<=\(Calculated fingerprint not found\)) ',
+          r' (?=calculated )', r' (?=defined by par )', r' (?=-- in module )', r' (?=during network initialization)']
+
+
+def wrap(line):
+    if len(line) <= WIDTH:
+        return [line]
+    indent = len(line) - len(line.lstrip())
+    m = re.match(r'(\s*(?:\[\d+/\d+\] \S+ )?(?:.*? for \S+|.*?\):))( .*)$', line)
+    head, rest = (m.group(1), m.group(2).strip()) if m else (line, '')
+    sub = ' ' * (indent + 4)
+    parts = [rest]
+    for b in BREAKS[1:]:
+        parts = [q for p in parts for q in re.split(b, p)]
+    out = [head]
+    for p in parts:
+        out += textwrap.wrap(p, WIDTH - len(sub), break_long_words=False, break_on_hyphens=False,
+                             initial_indent=sub, subsequent_indent=sub) or [sub]
+    return out
+
+
+def regenerate(args):
+    require_clean()
+    pages = args.pages or PAGES
+    unknown = [p for p in pages if p not in PAGES]
+    if unknown:
+        sys.exit(f'unknown page(s): {", ".join(unknown)}; pages: {", ".join(PAGES)}')
+    source = Source()
+    try:
+        for page in pages:
+            path = os.path.join(DOC, page + '.rst')
+            lines = open(path).read().split('\n')
+            git('checkout', '--', STORE)
+            print(f'{page}.rst', flush=True)
+            n = 0  # block positions are recomputed after each edit, because the output length changes
+            while True:
+                blocks = fp_blocks(lines)
+                if n >= len(blocks):
+                    break
+                start, end = blocks[n]
+                n += 1
+                command = lines[start].strip()
+                if not command.startswith('$ '):
+                    sys.exit(f'{page}.rst block {n}: the first line is not a "$ " command')
+                if (page, n) in RESTORE_STORE:
+                    git('checkout', '--', STORE)
+                source.use(PATCHES.get((page, n), []))
+                print(f'  block {n}: {command[2:90]}', flush=True)
+                out = run(command[2:])
+                if (page, n) in WRAP:
+                    out = [w for line in out for w in wrap(line)]
+                lines[start:end] = [lines[start]] + ['  ' + line for line in out]
+            open(path, 'w').write('\n'.join(lines))
+    finally:
+        source.reset()
+        git('checkout', '--', STORE)
+    print('done: review the changes with git diff tutorials/fingerprint/doc')
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('check').set_defaults(func=check)
+    p = sub.add_parser('mark-reviewed')
+    p.add_argument('patches', nargs='+')
+    p.set_defaults(func=mark_reviewed)
+    p = sub.add_parser('regenerate')
+    p.add_argument('pages', nargs='*', metavar='PAGE', help='one of: ' + ', '.join(PAGES))
+    p.set_defaults(func=regenerate)
+    args = ap.parse_args()
+    sys.exit(args.func(args))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,16 @@
+Renaming a Module Parameter: the queue submodule of EthernetInterface becomes txQueue; its connections are not changed.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/linklayer/ethernet/basic/EthernetInterface.ned b/src/inet/linklayer/ethernet/basic/EthernetInterface.ned
+index 6db4887785..34a9d96092 100644
+--- a/src/inet/linklayer/ethernet/basic/EthernetInterface.ned
++++ b/src/inet/linklayer/ethernet/basic/EthernetInterface.ned
+@@ -47,7 +47,7 @@ module EthernetInterface extends NetworkInterface like IEthernetInterface
+             parameters:
+                 @display("i=block/uparrow;p=700,100");
+         }
+-        queue: <default("EthernetQueue")> like IPacketQueue {
++        txQueue: <default("EthernetQueue")> like IPacketQueue {
+             parameters:
+                 packetCapacity = default(1000);
+                 @display("p=300,250");
