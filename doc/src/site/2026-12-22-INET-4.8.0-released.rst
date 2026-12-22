@@ -1,0 +1,38 @@
+:orphan:
+:date: 2026-12-22
+:category: news
+
+===================
+INET-4.8.0 Released
+===================
+
+This is a new feature release in the INET 4.x branch. Its central theme is
+conformance to the standards: the protocol models were measured against the RFCs
+and the IEEE standards with a new suite of protocol tests, and many of them were
+corrected. The TCP model was reworked: it takes the defaults of the RFCs, has
+CUBIC, RACK-TLP, PRR, Accurate ECN and TCP Fast Open, and gains LinuxTcp, with
+the defaults of Linux, and LegacyTcp, with the old defaults. The IEEE 802.11
+model gains HT associations and HT40 channels, immediate Compressed Block Ack,
+new TXOP protection options and rate control for each receiver. The handling of
+the NAV and the encoding of the frames are corrected. Other highlights are
+IGMP and MLD that follow RFC 9776 and RFC 9777, IEEE 802.1ad provider bridging
+with S-tags and C-tags, radios with concurrent transmissions and receptions,
+path loss models with state for each link, Radiotap capture and a PCAPng block
+API, vector recovery for IEEE 802.1CB, and queueing modules whose queries do not
+change their state. The tests and the Python tools of INET now run with
+opp_repl, and the documentation website is built from the repository.
+
+TCP conformance has improved the most in this release. The model now follows the
+current RFCs much more closely, and about 1100 tests back this up: they include
+protocol tests derived from the RFCs, and packetdrill scripts that compare
+LinuxTcp with Linux. Each deviation that was found and corrected along the way
+now has a regression test. A `page on the state of the TCP model <https://github.com/inet-framework/inet/blob/v4.8.0/doc/project/evidence/model/tcp/state.md>`__
+documents what has been verified, the remaining differences from the RFCs and from Linux,
+and the parts not covered, such as LegacyTcp.
+
+Many of these changes alter simulation results on purpose; the release notes list
+the models whose results change, and the reasons. Requires OMNeT++ 6.4 or later.
+
+For the complete release notes see `WHATSNEW <https://github.com/inet-framework/inet/blob/v4.8.0/WHATSNEW>`__
+
+`Download INET-4.8.0 <https://github.com/inet-framework/inet/releases/download/v4.8.0/inet-4.8.0-src.tgz>`__

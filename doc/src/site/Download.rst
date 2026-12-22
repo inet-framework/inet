@@ -13,12 +13,13 @@ Latest releases:
 
 .. raw:: html
 
-   <a class="md-button md-button--primary" href="https://github.com/inet-framework/inet/releases/tag/v4.7.0">Latest stable version (4.7.0, for OMNeT++ 6.x)</a>
+   <a class="md-button md-button--primary" href="https://github.com/inet-framework/inet/releases/tag/v4.8.0">Latest stable version (4.8.0, for OMNeT++ 6.4 and later)</a>
 
 OMNeT++ Compatibility
 ---------------------
 
-- OMNeT++ 6.4: INET 4.7.0, master branch
+- OMNeT++ 6.5: INET 4.8.0, master branch
+- OMNeT++ 6.4: INET 4.8.0, 4.7.0
 - OMNeT++ 6.3: INET 4.6.0, 4.5.4
 - OMNeT++ 6.2: INET 4.6.0, 4.5.4
 - OMNeT++ 6.1: INET 3.8.5, 4.5.4
@@ -29,6 +30,7 @@ OMNeT++ Compatibility
 Older releases (please do not use them for new projects):
 ---------------------------------------------------------
 
+- `INET 4.7.0 <https://github.com/inet-framework/inet/releases/tag/v4.7.0>`__ for OMNeT++ 6.4
 - `INET 4.6.0 <https://github.com/inet-framework/inet/releases/tag/v4.6.0>`__ for OMNeT++ 6.2, 6.3
 - `INET 4.5.4 <https://github.com/inet-framework/inet/releases/tag/v4.5.4>`__ for OMNeT++ 6.1
 - `INET 4.5.2 <https://github.com/inet-framework/inet/releases/tag/v4.5.2>`__ for OMNeT++ 6.0
