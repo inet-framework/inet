@@ -5,6 +5,8 @@
 //
 
 
+#include "inet/common/ModuleMixin.h"
+
 #include "inet/common/StringFormat.h"
 
 #include <algorithm>

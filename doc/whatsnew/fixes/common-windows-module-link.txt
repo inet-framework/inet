@@ -1,0 +1,3 @@
+A project that uses INET as a library links on Windows again
+
+A module of another project that is derived from inet::SimpleModule, or from a class derived from it such as ApplicationBase, failed to link on Windows with undefined references to inet::internal::refreshDisplayString() and inet::internal::doResolveExpression(). The INET library now exports these two functions.
