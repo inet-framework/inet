@@ -1,0 +1,35 @@
+Renaming a Module Parameter: the rename, followed in NetworkLayerNodeBase.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+index e92ed30183..523a5590f2 100644
+--- a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
++++ b/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
+@@ -23,12 +23,12 @@ import inet.networklayer.ipsec.IPsec;
+ module Ipv4NetworkLayer extends Module like INetworkLayer
+ {
+     parameters:
+-        bool forwarding = default(false);
++        bool unicastForwarding = default(false);
+         bool multicastForwarding = default(false);
+         bool hasIpsec = default(false);
+         string interfaceTableModule;
+         displayStringTextFormat = default("%i");
+-        *.forwarding = this.forwarding;
++        *.forwarding = this.unicastForwarding;
+         *.multicastForwarding = this.multicastForwarding;
+         *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+         *.routingTableModule = default(absPath(".routingTable"));
+diff --git a/src/inet/node/base/NetworkLayerNodeBase.ned b/src/inet/node/base/NetworkLayerNodeBase.ned
+index bf58df422e..d8e0089c6f 100644
+--- a/src/inet/node/base/NetworkLayerNodeBase.ned
++++ b/src/inet/node/base/NetworkLayerNodeBase.ned
+@@ -25,7 +25,7 @@ module NetworkLayerNodeBase extends LinkLayerNodeBase
+         bool hasGn = default(false);
+         bool forwarding = default(false);
+         bool multicastForwarding = default(false);
+-        *.forwarding = this.forwarding;
++        *.unicastForwarding = this.forwarding;
+         *.multicastForwarding = this.multicastForwarding;
+         @figure[networkLayer](type=rectangle; pos=250,308; size=1000,134; fillColor=#00ff00; lineColor=#808080; cornerRadius=5; fillOpacity=0.1);
+         @figure[networkLayer.title](type=text; pos=1245,313; anchor=ne; text="network layer");

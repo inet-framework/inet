@@ -10,65 +10,57 @@ To go around the problem of fingerprints failing due to renaming, the fingerprin
 - Perform renaming
 - Run the simulations again with the new fingerprints; the new fingerprints are not sensitive to changes in submodule names
 
-.. note:: To run fingerprints with ``tlx``, delete the ``p`` from the ingredients. Use the ``inet`` command in the tutorial directory. The command does not change the store.
+.. note:: The ``tlx`` ingredients are the ``tplx`` ingredients without the ``p``. The store has no ``tlx`` values for the tutorial. The ``--no-stored-only`` option of the update command adds them.
 
 Here is the workflow demonstrated using a simplistic example:
 
-We run the simulations with the ``tlx`` ingredients. The fingerprint ``0000-0000/tlx`` is a dummy value.
-It makes the run fail, and the run prints the calculated value:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=0000-0000/tlx
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=0000-0000/tlx
+We record the fingerprints with the ``tlx`` ingredients in the store:
 
 .. code-block:: fp
 
-  Fingerprint mismatch! calculated: XXXX-XXXX/tlx, expected: 0000-0000/tlx
-  Fingerprint mismatch! calculated: XXXX-XXXX/tlx, expected: 0000-0000/tlx
+  $ opp_update_fingerprint_test_results --ingredients tlx --no-stored-only -c '^(Ethernet|Wifi)$'
+  [1/4] ▶ inet Updating update fingerprint (2 concurrent)
+  [2/4]   ⏺ Updating fingerprint tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 4.267 XXXX-XXXX/tlx
+  [3/4]   ⏺ Updating fingerprint tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 16.803 XXXX-XXXX/tlx
+  [4/4] ◉ Updated update fingerprint (2 concurrent): 2 INSERT (unexpected) in 16.806
+    tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 4.267 XXXX-XXXX/tlx
+    tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 16.803 XXXX-XXXX/tlx
 
-As expected, they fail because the dummy value is wrong.
-Note the two calculated values. There was no change in the model, so they are correct.
+There was no change in the model, so the new values are correct.
 
 .. **TODO** show that if we run the tests again they pass -> just for now, not needed later
 
-When we run the simulations again with the calculated values, they pass:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=XXXX-XXXX/tlx
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tlx
+When we run the fingerprint tests with the ``tlx`` ingredients, they pass:
 
 .. code-block:: fp
 
-  Fingerprint successfully verified
-  Fingerprint successfully verified
+  $ opp_run_fingerprint_tests --ingredients tlx -c '^(Ethernet|Wifi)$'
+  [1/4] ▶ inet Testing fingerprint test (2 concurrent)
+  [2/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s PASS in 4.388
+  [3/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 16.911
+  [4/4] ◉ Tested fingerprint test (2 concurrent): 2 PASS in 16.914
 
-As a simplisic example, we rename the ``eth`` module vector to ``ethernet`` in :ned:`LinkLayerNodeBase` and :ned:`NetworkLayerNodeBase`. This change affects all host-types such as :ned:`StandardHost` and :ned:`AdhocHost` since they are derived modules:
+As a simplisic example, we rename the ``eth`` module vector to ``ethernetInterface`` in :ned:`LinkLayerNodeBase`. This change affects all host-types such as :ned:`StandardHost` and :ned:`AdhocHost` since they are derived modules:
 
-.. literalinclude:: ../sources/LinkLayerNodeBase.ned.modified
-   :diff: ../sources/LinkLayerNodeBase.ned.orig
+.. literalinclude:: ../sources/eth-rename.patch
+   :language: diff
+   :start-at: --- a/src/inet/node/base/LinkLayerNodeBase.ned
 
-.. literalinclude:: ../sources/NetworkLayerNodeBase.ned.modified
-   :diff: ../sources/NetworkLayerNodeBase.ned.orig
-
-We run the simulations again with the same fingerprints:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=XXXX-XXXX/tlx
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tlx
+We build INET, and run the fingerprint tests again:
 
 .. code-block:: fp
 
-  Fingerprint successfully verified
-  Fingerprint successfully verified
+  $ opp_run_fingerprint_tests --ingredients tlx -c '^(Ethernet|Wifi)$'
+  [1/4] ▶ inet Testing fingerprint test (2 concurrent)
+  [2/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s PASS in 4.399
+  [3/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 16.86
+  [4/4] ◉ Tested fingerprint test (2 concurrent): 2 PASS in 16.864
 
 As expected, the fingerprints didn't change, so we can assume the model is correct.
 
 .. TODO: change to tplx, rerun, and accept (show all steps)
 
-Now, we can run the update command with the ``tplx`` ingredients to record the new values in the store (described in more detail in the :doc:`accepting` step).
+Now, we can restore the store with ``git checkout tests/fingerprint/store.json``, and run the update command with the ``tplx`` ingredients to record the new values in the store (described in more detail in the :doc:`accepting` step).
 
 .. **TODO** or show it here as well
 
@@ -82,18 +74,47 @@ However/In other cases, renaming submodules can lead to ERROR in the fingerprint
 
 .. **TODO**: show an example for FAIL and ERROR
 
-Here is an example change which results in ERROR in the tests when using ``tlx`` fingerprints:
+Here is an example change which results in ERROR in the tests:
 
 In :ned:`Ipv4NetworkLayer`, we rename the ``routingTable`` submodule to ``ipv4RoutingTable``:
 
-.. literalinclude:: ../sources/Ipv4NetworkLayer.ned.routingtable.modified
-   :diff: ../sources/Ipv4NetworkLayer.ned.orig
+.. literalinclude:: ../sources/routing-table-rename.patch
+   :language: diff
+   :start-at: --- a/src/inet/networklayer/ipv4/Ipv4NetworkLayer.ned
 
-We run the simulation with the ``tlx`` fingerprint:
+We run the fingerprint test of the ``Wifi`` configuration:
 
-.. code-block:: bash
+.. code-block:: fp
 
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tlx
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Wifi$'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s
+      ERROR (unexpected) (Calculated fingerprint not found)
+      Module not found on path
+      'RegressionTestingTutorialWireless.host1.ipv4.routingTable'
+      defined by par
+      'RegressionTestingTutorialWireless.host1.ipv4.configurator.routingTableModule'
+      -- in module (inet::Ipv4NodeConfigurator)
+      RegressionTestingTutorialWireless.host1.ipv4.configurator (id=93),
+      during network initialization, <No error message> in 0.975
+  [3/3] ◉ Tested fingerprint test (1 concurrent):
+      ERROR (unexpected) (Calculated fingerprint not found)
+      Module not found on path
+      'RegressionTestingTutorialWireless.host1.ipv4.routingTable'
+      defined by par
+      'RegressionTestingTutorialWireless.host1.ipv4.configurator.routingTableModule'
+      -- in module (inet::Ipv4NodeConfigurator)
+      RegressionTestingTutorialWireless.host1.ipv4.configurator (id=93),
+      during network initialization, <No error message> in 0.975
+    tutorials/fingerprint -c Wifi for 5s
+        ERROR (unexpected) (Calculated fingerprint not found)
+        Module not found on path
+        'RegressionTestingTutorialWireless.host1.ipv4.routingTable'
+        defined by par
+        'RegressionTestingTutorialWireless.host1.ipv4.configurator.routingTableModule'
+        -- in module (inet::Ipv4NodeConfigurator)
+        RegressionTestingTutorialWireless.host1.ipv4.configurator (id=93),
+        during network initialization, <No error message> in 0.975
 
 The simulation finished with an error, because the :ned:`Ipv4NetworkConfigurator` module was looking for the routing table module by the original name, and couldn't find it.
 
@@ -104,7 +125,7 @@ The simulation gives the following error message:
   Error: Module not found on path 'RegressionTestingTutorialWireless.host1.ipv4.routingTable'
   defined by par 'RegressionTestingTutorialWireless.host1.ipv4.configurator.routingTableModule'
   -- in module (inet::Ipv4NodeConfigurator) RegressionTestingTutorialWireless.host1.ipv4.configurator
-  (id=83), during network initialization
+  (id=93), during network initialization
 
 .. **TODO** example for FAILED -> later
 

@@ -1,0 +1,36 @@
+Renaming a Submodule: the eth submodule vector becomes ethernetInterface.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/node/base/LinkLayerNodeBase.ned b/src/inet/node/base/LinkLayerNodeBase.ned
+index e80d65ca39..2d8916ff67 100644
+--- a/src/inet/node/base/LinkLayerNodeBase.ned
++++ b/src/inet/node/base/LinkLayerNodeBase.ned
+@@ -100,7 +100,7 @@ module LinkLayerNodeBase extends NodeBase like IEthernetNetworkNode
+         ppp[sizeof(pppg)]: <default("PppInterface")> like IPppInterface {
+             @display("p=300,975,row,150;q=txQueue");
+         }
+-        eth[sizeof(ethg)]: <default("EthernetInterface")> like IEthernetInterface {
++        ethernetInterface[sizeof(ethg)]: <default("EthernetInterface")> like IEthernetInterface {
+             @display("p=900,975,row,150;q=txQueue");
+         }
+         tun[numTunInterfaces]: <default("TunInterface")> like ITunnelInterface {
+@@ -148,7 +148,7 @@ module LinkLayerNodeBase extends NodeBase like IEthernetNetworkNode
+         }
+ 
+         for i=0..sizeof(ethg)-1 {
+-            ethg[i] <--> { @display("m=s"); } <--> eth[i].phys;
++            ethg[i] <--> { @display("m=s"); } <--> ethernetInterface[i].phys;
+         }
+ 
+         for i=0..sizeof(pppg)-1 {
+@@ -166,8 +166,8 @@ module LinkLayerNodeBase extends NodeBase like IEthernetNetworkNode
+         }
+ 
+         for i=0..sizeof(ethg)-1 {
+-            eth[i].upperLayerOut --> li.in++;
+-            eth[i].upperLayerIn <-- li.out++;
++            ethernetInterface[i].upperLayerOut --> li.in++;
++            ethernetInterface[i].upperLayerIn <-- li.out++;
+         }
+ 
+         for i=0..sizeof(pppg)-1 {

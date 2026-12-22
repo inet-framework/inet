@@ -93,10 +93,10 @@ INET keeps the correct fingerprints in the JSON file ``tests/fingerprint/store.j
 A store entry defines one simulation run. It has the working directory, the configuration, the run number, the sim time limit, and the fingerprint with its ingredients.
 The store file is part of the INET repository. The tests of the tutorial use the entries of the ``tutorials/fingerprint`` working directory.
 
-Two commands of ``opp_repl`` work with the store:
+The ``opp_repl`` package installs two shell commands that work with the store:
 
-- ``opp_run_fingerprint_tests`` runs the simulations. It compares the calculated fingerprints with the stored ones.
-- ``opp_update_fingerprint_test_results`` runs the simulations. It records the calculated fingerprints in the store.
+- ``opp_run_fingerprint_tests`` runs the simulations and compares the calculated fingerprints with the stored ones.
+- ``opp_update_fingerprint_test_results`` runs the simulations and records the calculated fingerprints in the store.
 
 .. note:: ``opp_repl`` is a separate Python package that is not part of INET. The ``INSTALL.md`` file of INET describes how to install it.
 
@@ -105,12 +105,14 @@ A test results in ``FAIL`` if the calculated fingerprint differs from the stored
 A test results in ``ERROR`` if there is an error during the simulation.
 
 The commands run the tests at the same time. They use all CPU cores.
-To select tests, use the ``-w`` option for the working directory, the ``-c`` option for the configuration, and the ``-f`` option for a general filter.
+Without filter options, the commands run the tests of the directory they are started in.
+To select tests, use the ``-c`` option for the configuration, the ``-w`` option for the working directory, or the ``-f`` option for a general filter.
+With any of these options, the commands select from the tests of the whole project, not only from the current directory.
 Each option takes a regular expression. The ``--ingredients`` option selects the fingerprint ingredients.
 The ``-m`` option selects the build mode, ``debug`` or ``release``. The default is ``debug``.
 Use the ``--help`` option to see all options.
 
-The update command prints one line for each simulation:
+The update command prints a result for each simulation:
 
 - ``KEEP`` means that the stored fingerprint is correct.
 - ``UPDATE`` means that the fingerprint is different. The command replaces the stored value.
@@ -184,34 +186,32 @@ Run the fingerprint tests from the command line. Make sure to run ``. setenv`` i
    $ . setenv
    $ cd ~/workspace/inet/tutorials/fingerprint
 
-The ``opp_run_fingerprint_tests`` command runs the simulations of the tutorial.
-Always give the working directory filter. Use ``tplx`` as the ingredients:
-
-.. code-block:: bash
-
-  $ opp_run_fingerprint_tests -w tutorials/fingerprint --ingredients tplx
+In the tutorial directory, the ``opp_run_fingerprint_tests`` command runs the simulations of the tutorial. Use ``tplx`` as the ingredients:
 
 .. code-block:: fp
 
-  tutorials/fingerprint -c Ethernet for 0.2s PASS
-  tutorials/fingerprint -c EthernetShortPacket for 0.2s PASS
-  tutorials/fingerprint -c Wifi for 5s PASS
-  tutorials/fingerprint -c WifiShortPacket for 5s PASS
+  $ opp_run_fingerprint_tests --ingredients tplx
+  [1/6] ▶ inet Testing fingerprint test (4 concurrent)
+  [2/6]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s PASS in 4.392
+  [3/6]   ⏺ Checking fingerprint tutorials/fingerprint -c EthernetShortPacket for 0.2s PASS in 5.952
+  [4/6]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 17.006
+  [5/6]   ⏺ Checking fingerprint tutorials/fingerprint -c WifiShortPacket for 5s PASS in 25.927
+  [6/6] ◉ Tested fingerprint test (4 concurrent): 4 PASS in 25.931
 
 .. .. figure:: media/1.png
    :width: 80%
    :align: center
 
 Each step of the tutorial needs only some of the configurations. Use the ``-c`` option to run only those.
+The fingerprint store has these configuration names only in the tutorial directory, so the ``-c`` option selects only tests of the tutorial.
 For example, the `Changing a Timer` step needs the ``Wifi`` configuration only:
-
-.. code-block:: bash
-
-  $ opp_run_fingerprint_tests -w tutorials/fingerprint --ingredients tplx -c '^Wifi$'
 
 .. code-block:: fp
 
-  tutorials/fingerprint -c Wifi for 5s PASS
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Wifi$'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 16.841
+  [3/3] ◉ Tested fingerprint test (1 concurrent): PASS in 16.841
 
 Each step shows the ``-c`` option to use.
 

@@ -25,33 +25,33 @@ The tests should pass.
 As a simplistic example, we'll change how the ``removeNonInterferingTransmissionsTimer`` is scheduled in ``RadioMedium.cc``.
 The timer deletes transmissions that no longer cause any interference (e.g. they have already left the vicinity of network nodes).
 
-We run the simulation and filter the events of the timer. We use the ``inet`` command in the tutorial directory.
-The fingerprint ``0000-0000/tplx`` is a dummy value. It makes the run fail, and the run prints the calculated value:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=0000-0000/tplx --fingerprint-events='"not name=~removeNonInterferingTransmissions"'
+We filter the events of the timer, and record the fingerprint in the store. The ``-a`` option passes the filter to the simulation; it must be the last option:
 
 .. code-block:: fp
 
-  Fingerprint mismatch! calculated: XXXX-XXXX/tplx, expected: 0000-0000/tplx
+  $ opp_update_fingerprint_test_results --ingredients tplx -c '^Wifi$' -a --fingerprint-events='"not name=~removeNonInterferingTransmissions"'
+  [1/3] ▶ inet Updating update fingerprint (1 concurrent)
+  [2/3]   ⏺ Updating fingerprint tutorials/fingerprint -c Wifi for 5s UPDATE (unexpected) in 19.492 XXXX-XXXX/tplx (was XXXX-XXXX)
+  [3/3] ◉ Updated update fingerprint (1 concurrent): UPDATE (unexpected) in 19.492 XXXX-XXXX/tplx (was XXXX-XXXX)
+    tutorials/fingerprint -c Wifi for 5s UPDATE (unexpected) in 19.492 XXXX-XXXX/tplx (was XXXX-XXXX)
 
-Note the calculated value. The model did not change. The filter changed the set of events that the fingerprint uses.
-The command does not change the store, so the stored ``tplx`` values stay as they are.
+The model did not change, so the new value is correct. The filter changed the set of events that the fingerprint uses.
+The store now has the filtered value instead of the original ``tplx`` value.
 
 Now, we change the timer:
 
-.. literalinclude:: ../sources/RadioMedium.cc.mod
-   :diff: ../sources/RadioMedium.cc.orig
+.. literalinclude:: ../sources/timer.patch
+   :language: diff
+   :start-at: --- a/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
 
-We run the simulation again with the same filter and the calculated fingerprint:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tplx --fingerprint-events='"not name=~removeNonInterferingTransmissions"'
+We build INET, and run the fingerprint test with the same filter:
 
 .. code-block:: fp
 
-  Fingerprint successfully verified
+  $ opp_run_fingerprint_tests --ingredients tplx -c '^Wifi$' -a --fingerprint-events='"not name=~removeNonInterferingTransmissions"'
+  [1/3] ▶ inet Testing fingerprint test (1 concurrent)
+  [2/3]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 19.284
+  [3/3] ◉ Tested fingerprint test (1 concurrent): PASS in 19.284
 
-The model is verified. The fingerprints can be calculated without filtering. Then the update command records the new values in the store. This process is described in more detail in the :doc:`accepting` step.
+The model is verified. Restore the original values of the store with ``git checkout tests/fingerprint/store.json``.
+Then record the fingerprints of the changed model without the filter. This process is described in more detail in the :doc:`accepting` step.

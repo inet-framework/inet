@@ -60,53 +60,54 @@ In the following example, we'll increase the Udp header size from 8 bytes to 10 
 .. **TODO** do we want to use the ethernet and the wifi padding as well ?
 
 Before making the change, we drop the packet length from the fingerprints. We use the ``tpx`` ingredients.
-We run the four simulations with the dummy fingerprint ``0000-0000/tpx``. Each run prints the calculated value:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=0000-0000/tpx
-  $ inet -u Cmdenv -c EthernetShortPacket -r 0 --sim-time-limit=0.2s --fingerprint=0000-0000/tpx
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=0000-0000/tpx
-  $ inet -u Cmdenv -c WifiShortPacket -r 0 --sim-time-limit=5s --fingerprint=0000-0000/tpx
+We record the ``tpx`` fingerprints of the four configurations in the store. Without the ``-c`` option, the command uses all configurations of the tutorial directory:
 
 .. code-block:: fp
 
-  Fingerprint mismatch! calculated: XXXX-XXXX/tpx, expected: 0000-0000/tpx
-  Fingerprint mismatch! calculated: XXXX-XXXX/tpx, expected: 0000-0000/tpx
-  Fingerprint mismatch! calculated: XXXX-XXXX/tpx, expected: 0000-0000/tpx
-  Fingerprint mismatch! calculated: XXXX-XXXX/tpx, expected: 0000-0000/tpx
+  $ opp_update_fingerprint_test_results --ingredients tpx --no-stored-only
+  [1/6] ▶ inet Updating update fingerprint (4 concurrent)
+  [2/6]   ⏺ Updating fingerprint tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 4.903 XXXX-XXXX/tpx
+  [3/6]   ⏺ Updating fingerprint tutorials/fingerprint -c EthernetShortPacket for 0.2s INSERT (unexpected) in 6.507 XXXX-XXXX/tpx
+  [4/6]   ⏺ Updating fingerprint tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 17.946 XXXX-XXXX/tpx
+  [5/6]   ⏺ Updating fingerprint tutorials/fingerprint -c WifiShortPacket for 5s INSERT (unexpected) in 26.379 XXXX-XXXX/tpx
+  [6/6] ◉ Updated update fingerprint (4 concurrent): 4 INSERT (unexpected) in 26.383
+    tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 4.903 XXXX-XXXX/tpx
+    tutorials/fingerprint -c EthernetShortPacket for 0.2s INSERT (unexpected) in 6.507 XXXX-XXXX/tpx
+    tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 17.946 XXXX-XXXX/tpx
+    tutorials/fingerprint -c WifiShortPacket for 5s INSERT (unexpected) in 26.379 XXXX-XXXX/tpx
 
-Note the four calculated values. The model did not change, so they are correct.
-The commands do not change the store, so the stored ``tplx`` values stay as they are.
+The model did not change, so the new values are correct.
+The store had no ``tpx`` values for these configurations. The ``--no-stored-only`` option makes the update command add them. Without it, the update command changes only the values that the store already has.
 
 Then we increase the Udp header size:
 
-.. literalinclude:: ../sources/UdpHeader.msg.mod
-   :diff: ../sources/UdpHeader.msg.orig
+.. literalinclude:: ../sources/udp-header-length.patch
+   :language: diff
+   :start-at: --- a/src/inet/transportlayer/udp/UdpHeader.msg
+   :end-before: diff --git a/src/inet/transportlayer/udp/UdpHeaderSerializer.cc
 
 The change needs to be followed in ``UdpHeaderSerializer.cc`` as well:
 (otherwise the packets couldn't be serialized, leading to dropped packets)
 
-.. literalinclude:: ../sources/UdpHeaderSerializer.cc.modified
-   :diff: ../sources/UdpHeaderSerializer.cc.orig
+.. literalinclude:: ../sources/udp-header-length.patch
+   :language: diff
+   :start-at: --- a/src/inet/transportlayer/udp/UdpHeaderSerializer.cc
 
-We run the four simulations again with the calculated values:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=XXXX-XXXX/tpx
-  $ inet -u Cmdenv -c EthernetShortPacket -r 0 --sim-time-limit=0.2s --fingerprint=XXXX-XXXX/tpx
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tpx
-  $ inet -u Cmdenv -c WifiShortPacket -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/tpx
+We build INET, and run the fingerprint tests with the ``tpx`` ingredients:
 
 .. code-block:: fp
 
-  Fingerprint mismatch! calculated: YYYY-YYYY/tpx, expected: XXXX-XXXX/tpx
-  Fingerprint successfully verified
-  Fingerprint mismatch! calculated: YYYY-YYYY/tpx, expected: XXXX-XXXX/tpx
-  Fingerprint successfully verified
+  $ opp_run_fingerprint_tests --ingredients tpx
+  [1/6] ▶ inet Testing fingerprint test (4 concurrent)
+  [2/6]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s FAIL (unexpected) (Fingerprint mismatch) in 4.989 calculated XXXX-XXXX/tpx (correct XXXX-XXXX/tpx)
+  [3/6]   ⏺ Checking fingerprint tutorials/fingerprint -c EthernetShortPacket for 0.2s PASS in 6.567
+  [4/6]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 18.125
+  [5/6]   ⏺ Checking fingerprint tutorials/fingerprint -c WifiShortPacket for 5s PASS in 26.741
+  [6/6] ◉ Tested fingerprint test (4 concurrent): 4 TOTAL, 3 PASS, 1 FAIL (unexpected) in 26.745
+    tutorials/fingerprint -c Ethernet for 0.2s FAIL (unexpected) (Fingerprint mismatch) in 4.989 calculated XXXX-XXXX/tpx (correct XXXX-XXXX/tpx)
 
-As expected, the fingerprints match when the packet size is small.
+As expected, the fingerprints match when the packet size is small. The ``Wifi`` configuration sends 1200-byte packets, but its fingerprint matches as well: the longer header doesn't change the timing of the frames there. Only the ``Ethernet`` configuration, which sends 1000-byte packets, has a different fingerprint.
+Restore the store with ``git checkout tests/fingerprint/store.json`` before the next step.
 
 .. TODO why the two fingerprints didn't change -> for small packets, the fingerprints didn't change because described earlier. For normal/large ones, they did.
 

@@ -49,38 +49,37 @@ and the model can be assumed to be correct with respect to the data of the excha
 As a simplistic example, we will make the same change to the :ned:`Udp` module as in the previous step.
 We will use only network communication ingredients to calculate fingerprints and verify the model.
 
-We run the simulations with the ``~tID`` ingredients. The fingerprint ``0000-0000/~tID`` is a dummy value.
-It makes the run fail, and the run prints the calculated value:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=0000-0000/~tID
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=0000-0000/~tID
+We record the fingerprints with the ``~tID`` ingredients in the store:
 
 .. code-block:: fp
 
-  Fingerprint mismatch! calculated: XXXX-XXXX/~tID, expected: 0000-0000/~tID
-  Fingerprint mismatch! calculated: XXXX-XXXX/~tID, expected: 0000-0000/~tID
+  $ opp_update_fingerprint_test_results --ingredients '~tID' --no-stored-only -c '^(Ethernet|Wifi)$'
+  [1/4] ▶ inet Updating update fingerprint (2 concurrent)
+  [2/4]   ⏺ Updating fingerprint tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 5.232 XXXX-XXXX/~tID
+  [3/4]   ⏺ Updating fingerprint tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 17.74 XXXX-XXXX/~tID
+  [4/4] ◉ Updated update fingerprint (2 concurrent): 2 INSERT (unexpected) in 17.744
+    tutorials/fingerprint -c Ethernet for 0.2s INSERT (unexpected) in 5.232 XXXX-XXXX/~tID
+    tutorials/fingerprint -c Wifi for 5s INSERT (unexpected) in 17.74 XXXX-XXXX/~tID
 
-Note the two calculated values. There was no change in the model, so they are correct.
-The commands do not change the store, so the stored ``tplx`` values stay as they are.
+There was no change in the model, so the new values are correct.
+The store had no ``~tID`` values for these configurations. The ``--no-stored-only`` option makes the update command add them. Without it, the update command changes only the values that the store already has.
 
 We make the change:
 
-.. literalinclude:: ../sources/Udp_mod.cc
-   :diff: ../sources/Udp_orig.cc
+.. literalinclude:: ../sources/udp-self-message.patch
+   :language: diff
+   :start-at: --- a/src/inet/transportlayer/udp/Udp.cc
+   :end-before: diff --git a/src/inet/transportlayer/udp/Udp.h
 
-We run the simulations again with the calculated values:
-
-.. code-block:: bash
-
-  $ inet -u Cmdenv -c Ethernet -r 0 --sim-time-limit=0.2s --fingerprint=XXXX-XXXX/~tID
-  $ inet -u Cmdenv -c Wifi -r 0 --sim-time-limit=5s --fingerprint=XXXX-XXXX/~tID
+We build INET, and run the fingerprint tests with the ``~tID`` ingredients:
 
 .. code-block:: fp
 
-  Fingerprint successfully verified
-  Fingerprint successfully verified
+  $ opp_run_fingerprint_tests --ingredients '~tID' -c '^(Ethernet|Wifi)$'
+  [1/4] ▶ inet Testing fingerprint test (2 concurrent)
+  [2/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Ethernet for 0.2s PASS in 5.06
+  [3/4]   ⏺ Checking fingerprint tutorials/fingerprint -c Wifi for 5s PASS in 17.681
+  [4/4] ◉ Tested fingerprint test (2 concurrent): 2 PASS in 17.684
 
 After making the change, the fingerprints match, thus the model can be assumed correct.
 
@@ -88,4 +87,4 @@ After making the change, the fingerprints match, thus the model can be assumed c
 
 It might turn out that the selected fingerprint ingredients are too sensitive. For example, the ``~tID`` ingredients take into account the interfaces between which the packets pass. If due to the model change, a packet uses another interface of a host with multiple interfaces, but the data and the source and destination hosts stay the same, the model might be valid, but the fingerprint tests don't pass. Using ``~tND`` instead would not be sensitive to the interfaces, and the tests would pass.
 
-When the model is verified, run the update command with the ``tplx`` ingredients to record the new values in the store. This process is described in more detail in the :doc:`accepting` step.
+When the model is verified, restore the store with ``git checkout tests/fingerprint/store.json``, and run the update command with the ``tplx`` ingredients to record the new values in the store. This process is described in more detail in the :doc:`accepting` step.

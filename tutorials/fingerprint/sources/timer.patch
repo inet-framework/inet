@@ -1,0 +1,16 @@
+Changing a Timer: schedule removeNonInterferingTransmissionsTimer 1 us later.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc b/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
+index 0bc416edf7..e87ebca403 100644
+--- a/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
++++ b/src/inet/physicallayer/wireless/common/medium/RadioMedium.cc
+@@ -258,7 +258,7 @@ void RadioMedium::scheduleRemoveNonInterferingTransmissionsTimer()
+     communicationCache->mapTransmissions([&] (const ITransmission *transmission) {
+         auto interferenceEndTime = communicationCache->getCachedInterferenceEndTime(transmission);
+         if (!removeNonInterferingTransmissionsTimer->isScheduled() && interferenceEndTime > simTime())
+-            scheduleAt(interferenceEndTime, removeNonInterferingTransmissionsTimer);
++            scheduleAt(interferenceEndTime + 1E-6, removeNonInterferingTransmissionsTimer);
+     });
+ }
+ 

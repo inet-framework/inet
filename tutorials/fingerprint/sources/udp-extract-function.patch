@@ -1,0 +1,46 @@
+Refactoring: extract the UDP_C_CONNECT case of Udp::handleUpperCommand into udpConnect().
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/transportlayer/udp/Udp.cc b/src/inet/transportlayer/udp/Udp.cc
+index 8ddd976e64..fa056a7d0c 100644
+--- a/src/inet/transportlayer/udp/Udp.cc
++++ b/src/inet/transportlayer/udp/Udp.cc
+@@ -140,6 +140,13 @@ void Udp::handleIndication(Indication *indication)
+         throw cRuntimeError("Unknown Indication arrived from network layer: %s", indication->getName());
+ }
+ 
++void Udp::udpConnect(cMessage *msg)
++{
++    int socketId = check_and_cast<Request *>(msg)->getTag<SocketReq>()->getSocketId();
++    UdpConnectCommand *ctrl = check_and_cast<UdpConnectCommand *>(msg->getControlInfo());
++    connect(socketId, ctrl->getRemoteAddr(), ctrl->getRemotePort());
++}
++
+ void Udp::handleUpperCommand(cMessage *msg)
+ {
+     switch (msg->getKind()) {
+@@ -151,9 +158,7 @@ void Udp::handleUpperCommand(cMessage *msg)
+         }
+ 
+         case UDP_C_CONNECT: {
+-            int socketId = check_and_cast<Request *>(msg)->getTag<SocketReq>()->getSocketId();
+-            UdpConnectCommand *ctrl = check_and_cast<UdpConnectCommand *>(msg->getControlInfo());
+-            connect(socketId, ctrl->getRemoteAddr(), ctrl->getRemotePort());
++            udpConnect(msg);
+             break;
+         }
+ 
+diff --git a/src/inet/transportlayer/udp/Udp.h b/src/inet/transportlayer/udp/Udp.h
+index fbe0b82e48..6f3a4faf1a 100644
+--- a/src/inet/transportlayer/udp/Udp.h
++++ b/src/inet/transportlayer/udp/Udp.h
+@@ -205,6 +205,9 @@ class INET_API Udp : public TransportProtocolBase
+   protected:
+     virtual void initialize(int stage) override;
+     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
++
++  private:
++    void udpConnect(cMessage *msg);
+ };
+ 
+ } // namespace inet

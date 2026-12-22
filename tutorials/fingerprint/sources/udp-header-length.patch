@@ -1,0 +1,36 @@
+Changing Packet Length: the UDP header grows from 8 to 10 bytes.
+Reviewed-with: 4c5f8aacd5
+
+diff --git a/src/inet/transportlayer/udp/UdpHeader.msg b/src/inet/transportlayer/udp/UdpHeader.msg
+index 2fd95f9368..8a2e6d6c05 100644
+--- a/src/inet/transportlayer/udp/UdpHeader.msg
++++ b/src/inet/transportlayer/udp/UdpHeader.msg
+@@ -16,7 +16,7 @@ cplusplus {{
+ namespace inet;
+ 
+ cplusplus {{
+-const B UDP_HEADER_LENGTH = B(8);
++const B UDP_HEADER_LENGTH = B(10);
+ }}
+ 
+ //
+diff --git a/src/inet/transportlayer/udp/UdpHeaderSerializer.cc b/src/inet/transportlayer/udp/UdpHeaderSerializer.cc
+index fba44af8c6..6a98299eed 100644
+--- a/src/inet/transportlayer/udp/UdpHeaderSerializer.cc
++++ b/src/inet/transportlayer/udp/UdpHeaderSerializer.cc
+@@ -24,6 +24,7 @@ void UdpHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<
+     if (checksumMode != CHECKSUM_DISABLED && checksumMode != CHECKSUM_COMPUTED)
+         throw cRuntimeError("Cannot serialize UDP header without turned off or properly computed checksum, try changing the value of checksumMode parameter for Udp");
+     stream.writeUint16Be(udpHeader->getChecksum());
++    stream.writeUint16Be(0);
+ }
+ 
+ const Ptr<Chunk> UdpHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
+@@ -35,6 +36,7 @@ const Ptr<Chunk> UdpHeaderSerializer::deserializeFields(MemoryInputStream& strea
+     auto checksum = stream.readUint16Be();
+     udpHeader->setChecksum(checksum);
+     udpHeader->setChecksumMode(checksum == 0 ? CHECKSUM_DISABLED : CHECKSUM_COMPUTED);
++    stream.readUint16Be();
+     return udpHeader;
+ }
+ 
