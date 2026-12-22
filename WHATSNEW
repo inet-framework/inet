@@ -26,12 +26,13 @@ API, vector recovery for IEEE 802.1CB, and queueing modules whose queries do not
 change their state. The tests and the Python tools of INET now run with
 opp_repl, and the documentation website is built from the repository.
 
-TCP got most of this testing: about 1100 tests, among them protocol tests
-derived from the RFCs and packetdrill scripts that compare LinuxTcp with Linux.
-A review of the tests against their sources found 58 defects of the model, and
-all of them are repaired. doc/project/evidence/model/tcp/state.md lists what is
-verified and what is not, for example LegacyTcp, the known defects, and the
-differences from the RFCs and from Linux.
+TCP conformance has improved the most in this release. The model now follows the
+current RFCs much more closely, and about 1100 tests back this up: they include
+protocol tests derived from the RFCs, and packetdrill scripts that compare
+LinuxTcp with Linux. Each deviation that was found and corrected along the way
+now has a regression test. doc/project/evidence/model/tcp/state.md documents
+what has been verified, the remaining differences from the RFCs and from Linux,
+and the parts not covered, such as LegacyTcp.
 
 Many of these changes alter simulation results on purpose. The entry "Simulation
 results that change, and why" lists the models whose results change, and the
