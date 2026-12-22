@@ -2,18 +2,30 @@
 ## Release checklist
 
 - check if all fixed issues are correctly assigned to the milestone for this version 
-- modify version number in common/INETDefs.h
-- run tests
-- If new functionality was added, `tests/fingerprint/SelfDoc.json` must be updated by running `tests/fingerprint/fingerprinttest_selfdoc`. The `SelfDoc.json` file is part of the repo so it should be checked in.
-- write the release notes into WHATSNEW and the migration guide: run `doc/project/enforcement/whatsnew.py release "<heading>" --next "<next heading>"`, then write the introduction of the new section (see `doc/whatsnew/README.md`)
-- tag the git repo with a vA.B.C tag
-- run `releng/makedist`
+- modify the version number in `src/inet/common/INETDefs.h`: `INET_VERSION` and `INET_PATCH_LEVEL`, and the minimum OMNeT++ version if it changed
+- update the version in `doc/src/versions.toml`: the `label` (A.B) and the `ref` (the vA.B.C tag) of the `latest` version
+- If new functionality was added, `tests/fingerprint/SelfDoc.json` must be updated. The `SelfDoc.json` file is part of the repo so it should be checked in.
+  - build INET with `make MODE=debug EXTRA_MAKEMAKE_OPTIONS=-DINET_WITH_SELFDOC`
+  - run `./fingerprinttest_selfdoc` in the `tests/fingerprint` directory
+  - build INET again without the extra option
+- write the release notes into WHATSNEW and the migration guide (see `doc/whatsnew/README.md`)
+  - list the most important entries in `doc/whatsnew/order.txt`
+  - run `doc/project/enforcement/whatsnew.py release "<heading>" --next "<next heading>"`, then write the introduction of the new section
+  - if entries were added after this step but before the tag, move them into the section with `doc/project/enforcement/whatsnew.py fold "<heading>"`
+- land all of the above on `master` on github (for a patch release of an older version, on its vA.B.x branch). The commit that lands last is the release commit.
+- wait until all gates are green on the release commit: every test category must pass and every feature must build (see RR-RELEASE-GREEN in `doc/project/rule/release.md`)
+  - some workflows run only weekly, so start them by hand: "Build: Windows", "Build: Mac OS", "Check: exports" and "Test: feature". A manual run takes the tip of the branch, so check that it ran on the release commit.
+  - if a gate fails, land the fix and start this step again with the new release commit
+- only then tag the release commit with a vA.B.C tag, and push the tag. Take the commit from the branch on github, because landing can change the hash of a local commit.
+- run `releng/makedist` from the root of the repo, with the tagged commit checked out and the INET environment loaded (`. setenv`). It needs podman or docker to build the PDF manuals.
 - rename the created archive (remove hash from the filename)
-- push the vA.B.x branch and the vA.B.C tag to the remote
 - create release from the above tag on github (add release notes based on whatsnew and upload the archive)
-- update models.omnetpp.org and modify the latest release version for inet.xml (for older omnetpp versions too) -> PUSH
-- update inet.omnetpp.org: add the version to `doc/src/versions.toml` on master, update `doc/src/site/Download.rst` and add a news post there, then move the `website` branch to master and push it (see doc/src/README.md)
+- close the milestone of this version on github
+- update models.omnetpp.org: set the version in the `inet.xml` of each OMNeT++ version that this release supports and that should offer it -> PUSH
+- publish the website. inet.omnetpp.org is built from this repo, from the commit that the `website` branch points to (see `doc/src/README.md`)
+  - on `master`, update `doc/src/site/Download.rst` and add a news post in `doc/src/site/`
+  - move the `website` branch to `master` and push it: `git push origin master:website`. The vA.B.C tag must be on the remote before this, because the site builds the documentation from it.
 - update `opp_env` database. add new version to inet.py -> release a new version of opp_env by tagging it with a new version
-- rebuild any INET based docker images (github.com:omnetpp/dockerfiles.git)
+- update the INET version in the `inet` and `inet-gui` docker images and rebuild them (github.com:omnetpp/dockerfiles.git)
 - Write an announcement email to the mailing list and on https://forum.omnetpp.org in the announcement section.
 - Major/Minor releases (x.y) should be announced on the main omnetpp.org site, too.
