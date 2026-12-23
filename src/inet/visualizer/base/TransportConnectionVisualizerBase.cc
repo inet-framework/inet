@@ -62,9 +62,9 @@ void TransportConnectionVisualizerBase::handleParameterChange(const char *name)
     else if (!strcmp(name, "sourcePortFilter"))
         sourcePortFilter.setPattern(par("sourcePortFilter"));
     else if (!strcmp(name, "destinationNodeFilter"))
-        sourceNodeFilter.setPattern(par("destinationNodeFilter"));
+        destinationNodeFilter.setPattern(par("destinationNodeFilter"));
     else if (!strcmp(name, "destinationPortFilter"))
-        sourcePortFilter.setPattern(par("destinationPortFilter"));
+        destinationPortFilter.setPattern(par("destinationPortFilter"));
     removeAllConnectionVisualizations();
 }
 
