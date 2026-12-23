@@ -1,0 +1,3 @@
+Include the IPv6 header in the ICMPv6 error quote budget
+
+An ICMPv6 error now reserves room for the outer IPv6 header when quoting the original datagram. The complete error fits within the IPv6 minimum MTU of 1280 bytes.
