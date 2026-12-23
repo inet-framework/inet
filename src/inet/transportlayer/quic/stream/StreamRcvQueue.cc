@@ -40,51 +40,20 @@ void StreamRcvQueue::push(Ptr<const Chunk> data, uint64_t offset)
     CHUNK_CHECK_USAGE(data != nullptr, "data is nullptr");
     CHUNK_CHECK_USAGE(data->getChunkLength() > b(0), "data is empty");
 
-    bool isPushChunkBeforeRegion = false;
-    bool isMergeRegionStartOffset = false;
-    bool isMergeRegionEndOffset = false;
-
-    // Insert data in the right order
-    if(!reorderBuffer.isEmpty()) {
-
-        uint64_t regionStartOffset = 0;
-        uint64_t regionEndOffset = 0;
-
-        uint64_t lastRegionEndOffset = offsetToSeq(reorderBuffer.getRegionEndOffset(reorderBuffer.getNumRegions()-1));
-
-        if(dataStartOffset > lastRegionEndOffset) {
-            EV_DEBUG << "reorderBuffer is not empty! dataStartOffset= " << dataStartOffset << endl;
-            reorderBuffer.replace(B(offset), data);
-        } else {
-
-           for (int i = 0; i < reorderBuffer.getNumRegions(); i++){
-
-               regionStartOffset = offsetToSeq(reorderBuffer.getRegionStartOffset(i));
-               regionEndOffset = offsetToSeq(reorderBuffer.getRegionEndOffset(i));
-
-               //count number of duplicated frames
-               if(dataStartOffset >= regionStartOffset && dataEndOffset <= regionEndOffset){
-                   numDuplFrames++;
-                   break;
-               }
-
-               if (dataEndOffset < regionStartOffset) isPushChunkBeforeRegion = true;
-               if (dataEndOffset == regionStartOffset) isMergeRegionStartOffset = true;
-               if (dataStartOffset == regionEndOffset) isMergeRegionEndOffset = true;
-
-               if(isPushChunkBeforeRegion || isMergeRegionStartOffset || isMergeRegionEndOffset) {
-                   reorderBuffer.replace(B(offset), data);
-                   break;
-               }
-           }
-       }
-   } else {
-       if(dataEndOffset <= offsetToSeq(reorderBuffer.getExpectedOffset())) { //when queue is empty and first retransmitted stream frame received
-           numDuplFrames++;
-       } else {
-           reorderBuffer.replace(B(offset), data);
-       }
-   }
+    // A STREAM frame can repeat data that is buffered or already delivered
+    // (RFC 9000 section 2.2), e.g. a retransmission after a spurious loss that
+    // also carries new data. Drop the delivered part; ChunkBuffer::replace
+    // merges any overlap with buffered regions.
+    uint64_t expectedOffset = offsetToSeq(reorderBuffer.getExpectedOffset());
+    if (dataEndOffset <= expectedOffset) {
+        numDuplFrames++;
+        return;
+    }
+    if (dataStartOffset < expectedOffset) {
+        data = data->peek(B(expectedOffset - dataStartOffset), B(dataEndOffset - expectedOffset));
+        offset = expectedOffset;
+    }
+    reorderBuffer.replace(B(offset), data);
 }
 
 bool StreamRcvQueue::hasDataForApp()

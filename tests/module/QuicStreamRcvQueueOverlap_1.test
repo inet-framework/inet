@@ -1,0 +1,96 @@
+%description:
+A STREAM frame can overlap stream data that the receiver already holds or already delivered to the application, for example when a sender declares a packet lost that arrived and retransmits its data together with new data (RFC 9000 section 2.2).
+The receive queue must deliver the new part of such a frame.
+Case 1: the queue is empty and the frame starts before the next offset to deliver.
+Case 2: the frame starts inside a buffered out-of-order region and ends after it.
+
+%file: QuicStreamRcvQueueOverlap.cc
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/transportlayer/quic/stream/StreamRcvQueue.h"
+
+namespace inet {
+namespace quic {
+
+class StreamRcvQueueOverlapTester : public cSimpleModule
+{
+  protected:
+    static void push(StreamRcvQueue& queue, uint64_t offset, int64_t length)
+    {
+        queue.push(makeShared<ByteCountChunk>(B(length)), offset);
+    }
+
+    static int64_t popAll(StreamRcvQueue& queue)
+    {
+        if (!queue.hasDataForApp())
+            return 0;
+        return B(queue.pop(B(0))->getChunkLength()).get();
+    }
+
+    int numFailures = 0;
+
+    void check(const char *name, int64_t delivered, int64_t expected)
+    {
+        std::cout << name << ": delivered " << delivered << " bytes, expected " << expected << "\n";
+        if (delivered != expected)
+            numFailures++;
+    }
+
+    void initialize() override
+    {
+        Statistics stats(this, "");
+        {
+            StreamRcvQueue queue(nullptr, &stats);
+            push(queue, 0, 100);
+            check("case 1, first frame", popAll(queue), 100);
+            push(queue, 50, 100);
+            check("case 1, frame that overlaps delivered data", popAll(queue), 50);
+            push(queue, 150, 100);
+            check("case 1, next frame", popAll(queue), 100);
+        }
+        {
+            StreamRcvQueue queue(nullptr, &stats);
+            push(queue, 0, 100);
+            check("case 2, first frame", popAll(queue), 100);
+            push(queue, 200, 100);
+            push(queue, 250, 100);
+            push(queue, 100, 100);
+            check("case 2, gap filled", popAll(queue), 250);
+        }
+        if (numFailures > 0)
+            throw cRuntimeError("%d checks failed", numFailures);
+        std::cout << "The receive queue delivered the new part of each overlapping STREAM frame.\n";
+    }
+};
+
+Define_Module(StreamRcvQueueOverlapTester);
+
+} // namespace quic
+} // namespace inet
+
+%file: test.ned
+simple StreamRcvQueueOverlapTester
+{
+    parameters:
+        @class(::inet::quic::StreamRcvQueueOverlapTester);
+        @signal[streamRcvFrameStartOffset];
+        @signal[streamRcvFrameEndOffset];
+        @statisticTemplate[streamRcvFrameStartOffset](record=vector);
+        @statisticTemplate[streamRcvFrameEndOffset](record=vector);
+}
+
+network Test
+{
+    submodules:
+        tester: StreamRcvQueueOverlapTester;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = true
+record-vector-results = false
+record-scalar-results = false
+
+%contains: stdout
+The receive queue delivered the new part of each overlapping STREAM frame.
