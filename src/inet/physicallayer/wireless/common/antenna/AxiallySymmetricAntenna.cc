@@ -40,6 +40,9 @@ AxiallySymmetricAntenna::AntennaGain::AntennaGain(const char *axis, double baseG
     maxGain(NaN)
 {
     axisOfSymmetryDirection = Coord::parse(axis);
+    if (axisOfSymmetryDirection.length() == 0)
+        throw cRuntimeError("The axis of symmetry must not be a zero vector: '%s'", axis);
+    axisOfSymmetryDirection.normalize();
     cStringTokenizer tokenizer(gains);
     while (tokenizer.hasMoreTokens()) {
         const char *angleString = tokenizer.nextToken();
@@ -62,7 +65,7 @@ AxiallySymmetricAntenna::AntennaGain::AntennaGain(const char *axis, double baseG
 
 double AxiallySymmetricAntenna::AntennaGain::computeGain(const Quaternion& direction) const
 {
-    double product = math::minnan(1.0, math::maxnan(-1.0, direction.rotate(Coord::X_AXIS) * Coord::X_AXIS));
+    double product = math::minnan(1.0, math::maxnan(-1.0, direction.rotate(Coord::X_AXIS) * axisOfSymmetryDirection));
     rad angle = rad(std::acos(product));
     // NOTE: 0 and M_PI are always in the map
     std::map<rad, double>::const_iterator lowerBound = gainMap.lower_bound(angle);

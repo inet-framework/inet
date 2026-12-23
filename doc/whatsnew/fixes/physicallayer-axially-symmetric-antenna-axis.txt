@@ -1,0 +1,3 @@
+AxiallySymmetricAntenna uses its axisOfSymmetry parameter
+
+AxiallySymmetricAntenna ignored the axisOfSymmetry parameter, and its gain pattern was symmetric around the X axis for every value. The pattern is now symmetric around the given axis. A simulation that sets the parameter to an axis other than "x" gets different received powers, and a zero vector is now an error. The default "x" gives the same results as before.
