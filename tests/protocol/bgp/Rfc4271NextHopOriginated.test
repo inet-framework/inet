@@ -1,0 +1,112 @@
+%description:
+
+RFC 4271 section 5.1.3 1) -- a router that originates a route to a directly connected network
+advertises it to an internal peer with its own address as NEXT_HOP.
+
+RFC 4271, rfc4271.txt:1466-1471: "If the route is directly connected to the speaker, [...] then the
+BGP speaker SHOULD use its own IP address for the NEXT_HOP attribute (the address of the interface
+that is used to reach the peer)."
+
+The network: RB1 and RB2 (autonomous system (AS) 64600) have an internal BGP (IBGP) session.
+RB2 originates netB, 30.0.0.0/30, its directly connected network, with a Network statement. There
+is no interior gateway protocol and no nextHopSelf. RB1 can forward to netB only with the BGP route
+through 20.0.0.2, RB2's address on their link; with a route that has no gateway, RB1 sends ARP
+requests for host B itself on that link. Proxy ARP is off on the routers, so no node answers them.
+
+Host A, behind RB1, sends datagrams to host B on netB from 30 s.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc4271_next_hop_originated")
+        // Expected observation: a datagram of host A reaches host B on netB.
+        .once(on("hostB.udp").signal("packetReceivedFromLower")
+                  .filterPacket("udp.destPort == 5000")
+                  .describe("a datagram of host A, received by host B")
+                  .within(35.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc4271_next_hop_originated compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+network BgpNextHopOriginated
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            addStaticRoutes = false;
+            config = xml("<config>" +
+                         "<interface hosts='RB1' names='eth0' address='20.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB2' names='eth0' address='20.0.0.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB2' names='eth1' address='30.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='hostB' names='eth0' address='30.0.0.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB1' names='eth1' address='10.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.0.2' netmask='255.255.255.252'/>" +
+                         "<route hosts='hostA' destination='*' netmask='0.0.0.0' gateway='10.0.0.1' interface='eth0'/>" +
+                         "<route hosts='hostB' destination='*' netmask='0.0.0.0' gateway='30.0.0.1' interface='eth0'/>" +
+                         "</config>");
+            @display("p=100,50");
+        }
+        hostA: StandardHost { @display("p=100,150"); }
+        RB1: Router { @display("p=300,150"); }
+        RB2: Router { @display("p=500,150"); }
+        hostB: StandardHost { @display("p=700,150"); }
+    connections:
+        RB1.ethg++ <--> Eth100M <--> RB2.ethg++;
+        RB2.ethg++ <--> Eth100M <--> hostB.ethg++;
+        RB1.ethg++ <--> Eth100M <--> hostA.ethg++;
+}
+
+%file: bgp.xml
+
+<BGPConfig>
+    <AS id="64600">
+        <Router interAddr="20.0.0.1"/>
+        <Router interAddr="20.0.0.2">
+            <Network address="30.0.0.0"/>
+        </Router>
+    </AS>
+</BGPConfig>
+
+%inifile: omnetpp.ini
+
+[General]
+network = BgpNextHopOriginated
+sim-time-limit = 40s
+seed-set = 0
+
+*.R*.hasBgp = true
+*.R*.bgp.bgpConfig = xmldoc("bgp.xml")
+*.R*.bgp.startDelay = 1s
+
+# a router does not answer an ARP request for a host behind it
+*.R*.ipv4.arp.proxyArpInterfaces = ""
+
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpBasicApp"
+*.hostA.app[0].destAddresses = "30.0.0.2"
+*.hostA.app[0].destPort = 5000
+*.hostA.app[0].localPort = 4000
+*.hostA.app[0].messageLength = 100B
+*.hostA.app[0].startTime = 30s
+*.hostA.app[0].sendInterval = 1s
+*.hostB.numApps = 1
+*.hostB.app[0].typename = "UdpSink"
+*.hostB.app[0].localPort = 5000
+
+%contains: stdout
+PROTOCOLTEST rfc4271_next_hop_originated: PASS

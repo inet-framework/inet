@@ -813,13 +813,12 @@ void BgpRouter::updateSendProcess(BgpProcessResult type, SessionId sessionIndex,
                 ? getInterfaceAddress((elem).second->getLinkIntf())
                 : entry->getNextHopAsGeneric();
 
+            // a locally-originated route to a directly connected network carries no next hop;
+            // RFC 4271 5.1.3 1): advertise our own address on the link to the peer
+            if (nextHop.isUnspecified())
+                nextHop = getInterfaceAddress((elem).second->getLinkIntf());
+
             if (isIpv6()) {
-                // a locally-originated route is built from a connected route and carries no
-                // learned next hop; advertise our own address on the link so that iBGP peers
-                // can resolve it via the IGP (RFC 4271: a router uses itself as the next hop
-                // for the networks it originates)
-                if (nextHop.isUnspecified())
-                    nextHop = getInterfaceAddress((elem).second->getLinkIntf());
                 // RFC 4760: carry the IPv6 next hop + reachability in MP_REACH_NLRI; ORIGIN stays
                 // a normal attribute. The legacy NEXT_HOP attribute and NLRI field are not used.
                 auto originAttr = new BgpUpdatePathAttributesOrigin;

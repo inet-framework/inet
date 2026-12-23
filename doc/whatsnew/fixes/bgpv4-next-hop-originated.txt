@@ -1,0 +1,3 @@
+A BGP router advertises an IPv4 network that it originates to an internal peer with its own address as NEXT_HOP
+
+A Border Gateway Protocol (BGP) router sent a directly connected IPv4 prefix of a Network element in the BGP configuration to its internal peers with NEXT_HOP 0.0.0.0, and they installed a route with no gateway. The router now sends its own address on the link to the peer, as RFC 4271 section 5.1.3 specifies, and as it did for IPv6. Models that turn off proxy ARP on their routers lost the packets for such a prefix; proxy ARP, which is on by default in routers, often hid the defect.
