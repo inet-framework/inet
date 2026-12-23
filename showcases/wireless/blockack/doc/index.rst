@@ -63,7 +63,7 @@ They have the same set of parameters. The parameters of :ned:`OriginatorBlockAck
 (at ``mac.hcf.originatorBlockAckAgreementPolicy``) and :ned:`RecipientBlockAckAgreementPolicy`
 (at ``mac.hcf.recipientBlockAckAgreementPolicy``) are the following:
 
-- :par:`aMsduSupported`: If ``true``, aMSDUs are block acked; otherwise they are normal acked (default).
+- :par:`aMsduSupported`: If ``true`` (default), aMSDUs are block acked; otherwise they are normal acked.
 - :par:`maximumAllowedBufferSize`: Sets the buffer size, i.e. how many MSDUs can be acked with a block ack, default is 64.
 
 `Ack policy modules` control how packets are acked. There are two module types,
