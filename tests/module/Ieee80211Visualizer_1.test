@@ -1,0 +1,126 @@
+%description:
+
+The canvas IEEE 802.11 visualizer applies its interfaceFilter parameter. The host has two
+wireless interfaces: wlan[0] associates with access point A and wlan[1] with access point B.
+The fake graphical user interface (GUI) of Cmdenv enables the visualizer, whose
+interfaceFilter is "wlan[1]". The checker counts 2 station associations by t=4s, and at
+t=4s it finds one association icon on the canvas, the one of wlan[1] of the host. The
+wireless interface of each access point is its wlan[0], so the filter also excludes the
+two icons of the access points.
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.node.wireless.AccessPoint;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+import inet.visualizer.canvas.integrated.IntegratedCanvasVisualizer;
+
+simple IconChecker
+{
+    @class(::inet::IconChecker);
+}
+
+network Test
+{
+    submodules:
+        visualizer: IntegratedCanvasVisualizer;
+        configurator: Ipv4NetworkConfigurator;
+        radioMedium: Ieee80211ScalarRadioMedium;
+        checker: IconChecker;
+        accessPointA: AccessPoint {
+            @display("p=100,100");
+        }
+        accessPointB: AccessPoint {
+            @display("p=300,100");
+        }
+        host: WirelessHost {
+            @display("p=200,150");
+        }
+}
+
+%file: IconChecker.cc
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include <omnetpp.h>
+
+using namespace omnetpp;
+
+namespace inet {
+
+class IconChecker : public cSimpleModule, public cListener
+{
+  protected:
+    int numAssociations = 0;
+
+  protected:
+    virtual void initialize() override
+    {
+        getSystemModule()->subscribe("l2Associated", this);
+        scheduleAt(4, new cMessage("check"));
+    }
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override
+    {
+        numAssociations++;
+    }
+    virtual void collectIcons(cFigure *figure, std::vector<std::string>& interfaces)
+    {
+        if (!strcmp(figure->getName(), "ieee80211Association"))
+            interfaces.push_back(figure->getFigure("icon")->getAssociatedObject()->getFullPath());
+        for (int i = 0; i < figure->getNumFigures(); i++)
+            collectIcons(figure->getFigure(i), interfaces);
+    }
+    virtual void handleMessage(cMessage *message) override
+    {
+        delete message;
+        std::vector<std::string> interfaces;
+        collectIcons(getSystemModule()->getCanvas()->getRootFigure(), interfaces);
+        std::sort(interfaces.begin(), interfaces.end());
+        EV_INFO << "station associations by t=" << simTime() << ": " << numAssociations << endl;
+        EV_INFO << "association icons at t=" << simTime() << ": " << interfaces.size() << endl;
+        for (auto& interface : interfaces)
+            EV_INFO << "association icon of " << interface << endl;
+    }
+};
+
+Define_Module(IconChecker);
+
+} // namespace inet
+
+%inifile: omnetpp.ini
+
+[General]
+network = Test
+sim-time-limit = 5s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-fake-gui = true
+*.checker.cmdenv-log-level = info
+**.cmdenv-log-level = off
+
+*.visualizer.ieee80211Visualizer.displayAssociations = true
+*.visualizer.ieee80211Visualizer.interfaceFilter = "wlan[1]"
+
+*.accessPointA.wlan[0].mgmt.ssid = "alpha"
+*.accessPointB.wlan[0].mgmt.ssid = "bravo"
+
+*.host.numWlanInterfaces = 2
+*.host.wlan[0].agent.defaultSsid = "alpha"
+*.host.wlan[1].agent.defaultSsid = "bravo"
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%contains: test.out
+station associations by t=4: 2
+association icons at t=4: 1
+association icon of Test.host.wlan[1]
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
