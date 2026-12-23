@@ -11,8 +11,8 @@
 # The showcases and tutorials are not versioned: they are built once, from the INET tree that runs the build,
 # and published under https://inet.omnetpp.org/docs/showcases/ and .../docs/tutorials/.
 #
-# Releasing a new INET version: add it here (usually as the new latest), and prune old entries when
-# the site approaches the GitHub Pages size limit.
+# Only the latest 4.x version is published. Releasing a new INET version: update the label and the ref of
+# the latest entry, so that the new version replaces the previous one.
 
 inet_repository = "https://github.com/inet-framework/inet.git"
 media_repository = "https://github.com/inet-framework/media.git"

@@ -91,9 +91,9 @@ or `git push origin master:website`. `website` only ever moves forward along `ma
 Releasing a new INET version
 ----------------------------
 
-1. On `master`, add the version to `versions.toml` (normally as the new `latest`, with the release tag as
-   `ref`), and prune old versions if the site gets close to the size limit (the build fails above 900 MB;
-   a version takes about 300 MB).
+1. On `master`, update the `label` and the `ref` (the release tag) of the `latest` version in `versions.toml`.
+   Only the latest 4.x version is published, so the new version replaces the previous one, and the
+   `/docs/<label>/` URLs of the previous one stop working; `/docs/latest/` URLs continue to work.
 2. Add a news post to `doc/src/site/` and update `doc/src/site/Download.rst`, on `master`.
 3. Move `website` to `master` and push it (see above).
 
