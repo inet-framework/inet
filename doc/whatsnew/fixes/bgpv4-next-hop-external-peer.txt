@@ -1,0 +1,3 @@
+A BGP router advertises a route from an internal peer to an external peer with its own address as NEXT_HOP
+
+A Border Gateway Protocol (BGP) router that learned a route from an internal peer sent it to an external peer with the NEXT_HOP of the internal peer. An external peer with no route to that address did not use the route, unless nextHopSelf was set. The router now sends its own address on the link to the external peer, as RFC 4271 section 5.1.3 specifies by default. In examples/bgpv4/BgpCompleteTest, B1 now gets a route to 172.15.0.0/24 through A2.

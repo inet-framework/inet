@@ -807,8 +807,9 @@ void BgpRouter::updateSendProcess(BgpProcessResult type, SessionId sessionIndex,
             }
             asPath->setLength(2 + 2 * asPath->getValue(0).getAsValueArraySize());
 
-            // next hop: our own address on the link for EGP / next-hop-self, else the learned next hop
-            L3Address nextHop = (sType == EGP || _bgpSessions[sessionIndex]->getNextHopSelf())
+            // next hop: our own address on the link to an external peer (RFC 4271 5.1.3 2)), for a route
+            // from an external peer and with next-hop-self, else the learned next hop
+            L3Address nextHop = (sType == EGP || (elem).second->getType() == EGP || _bgpSessions[sessionIndex]->getNextHopSelf())
                 ? getInterfaceAddress((elem).second->getLinkIntf())
                 : entry->getNextHopAsGeneric();
 
