@@ -44,6 +44,10 @@ class ExchangeRateControl : public ModeSetListener, public IRateControl {
     const physicallayer::IIeee80211Mode *getRate(const MacAddress&) override {
         return modeSet->getMode(Mbps(slow ? 6 : 24));
     }
+    const physicallayer::IIeee80211Mode *getRateForFrame(Packet *frame) override
+    {
+        return getRate(frame->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress());
+    }
     void frameTransmitted(Packet *, int, bool, bool) override {}
     void frameTransmitted(Packet *, int, int, bool, bool) override {}
     void rtsFrameTransmissionFailed(Packet *, int, bool) override {}

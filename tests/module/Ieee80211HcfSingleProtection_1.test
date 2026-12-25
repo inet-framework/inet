@@ -123,6 +123,10 @@ class SingleRateControl : public IRateControl {
     const physicallayer::IIeee80211Mode *getRate(const MacAddress&) override {
         return physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(bps(6e6));
     }
+    const physicallayer::IIeee80211Mode *getRateForFrame(Packet *frame) override
+    {
+        return getRate(frame->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress());
+    }
     void frameTransmitted(Packet *, int retryCount, bool successful, bool givenUp) override {
         ASSERT(retryCount == 0 && !givenUp);
         if (successful) successfulFeedback++;

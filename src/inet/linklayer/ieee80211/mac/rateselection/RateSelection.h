@@ -70,7 +70,7 @@ class INET_API RateSelection : public IRateSelection, public SimpleModule, publi
             const Ptr<const Ieee80211TwoAddressHeader>& header, const physicallayer::IIeee80211Mode *configuredMode,
             bool cts, ResponseQueryRole role);
     virtual const physicallayer::IIeee80211Mode *computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header);
-    virtual const physicallayer::IIeee80211Mode *computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader);
+    virtual const physicallayer::IIeee80211Mode *computeDataOrMgmtFrameMode(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader);
     virtual const physicallayer::IIeee80211Mode *getPeerCompatibleMode(const MacAddress& peerAddress,
             const physicallayer::IIeee80211Mode *mode) const;
     const physicallayer::IIeee80211Mode *getPeerCompatibleResponseMode(const Ptr<const Ieee80211TwoAddressHeader>& header,
