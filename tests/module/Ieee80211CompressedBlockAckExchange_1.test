@@ -45,6 +45,9 @@ class ExchangeRateControl : public ModeSetListener, public IRateControl {
         return modeSet->getMode(Mbps(slow ? 6 : 24));
     }
     void frameTransmitted(Packet *, int, bool, bool) override {}
+    void frameTransmitted(Packet *, int, int, bool, bool) override {}
+    void rtsFrameTransmissionFailed(Packet *, int, bool) override {}
+    void frameDroppedDueToInternalCollision(Packet *, int) override {}
     void frameReceived(Packet *) override {}
 };
 Define_Module(ExchangeRateControl);

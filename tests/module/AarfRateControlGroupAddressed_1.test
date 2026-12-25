@@ -1,10 +1,8 @@
 %description:
 Tests that AarfRateControl keeps no adaptive state for a group-addressed receiver.
 
-A group-addressed frame is never acknowledged, so the rate control never gets feedback about
-it. If such a frame were served from adaptive state of its own, that state would be created on
-the first broadcast and then raised once per interval by the periodic increase, with nothing
-able to lower it again.
+A group-addressed frame is never acknowledged and must leave the adaptive state
+of each unicast peer untouched.
 
 Two separated unicast bursts cause ARP resolution before and after the sink's AARF state exists.
 The test follows each generated request to broadcast transmission at the radio and checks
@@ -38,7 +36,7 @@ class CheckedAarfRateControl : public AarfRateControl
     int observedRateEvents = 0;
 
   public:
-    using Snapshot = std::tuple<const IIeee80211Mode *, simtime_t, bool, int, int>;
+    using Snapshot = std::tuple<const IIeee80211Mode *, int, int, bool, int, int>;
 
     int getObservedRateEvents() const { return observedRateEvents; }
 
@@ -48,7 +46,7 @@ class CheckedAarfRateControl : public AarfRateControl
         if (it == stations.end())
             return std::nullopt;
         const auto& state = it->second;
-        return Snapshot(state.mode, state.timer, state.probing, state.increaseThreshold, state.numberOfConsSuccTransmissions);
+        return Snapshot(state.mode, state.timer, state.timerThreshold, state.probing, state.increaseThreshold, state.numberOfConsSuccTransmissions);
     }
 
     void checkStations() const
@@ -223,10 +221,10 @@ cmdenv-express-mode = true
 *.sink.mobility.initialY = 0m
 *.sink.mobility.initialZ = 0m
 
-# a short interval, so an unfed group-addressed state would be raised many times over the run
+# The unicast success threshold drives rate changes in this fixture.
 *.source.wlan[*].mac.dcf.rateControl.typename = "CheckedAarfRateControl"
 *.source.wlan[*].mac.dcf.rateControl.initialRate = 6Mbps
-*.source.wlan[*].mac.dcf.rateControl.interval = 0.05s
+*.source.wlan[*].mac.dcf.rateControl.minTimerThreshold = 100000
 *.source.wlan[*].mac.dcf.rateSelection.dataFrameBitrate = -1bps
 
 # Leave the medium idle while the source's ARP entry expires between bursts.

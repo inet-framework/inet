@@ -61,6 +61,7 @@ class INET_API QosRecoveryProcedure : public SimpleModule, public IRecoveryProce
     virtual bool isRetryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& failedHeader);
     virtual int getRetryCount(Packet *packet, const Ptr<const Ieee80211DataHeader>& header);
     int getRetryCountOrZero(Packet *packet, const Ptr<const Ieee80211DataHeader>& header) const;
+    virtual int getTotalRetryCount(const Ptr<const Ieee80211DataHeader>& header) const;
     virtual bool isRtsFrameRetryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& protectedHeader);
 
     virtual void retryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& header);
@@ -75,4 +76,3 @@ class INET_API QosRecoveryProcedure : public SimpleModule, public IRecoveryProce
 } /* namespace inet */
 
 #endif
-
