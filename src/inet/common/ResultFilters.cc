@@ -307,7 +307,7 @@ double VarianceFilter::getVariance() const
     if (numValues == 0)
         return NaN;
     else {
-        double var = (numValues * sumSquaredValues - sumValues * sumValues) / (numValues * numValues - sumSquaredValues);
+        double var = (numValues * sumSquaredValues - sumValues * sumValues) / (numValues * numValues - numValues);
         return var < 0 ? 0 : var;
     }
 }
